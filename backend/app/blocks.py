@@ -5,10 +5,15 @@ import aiohttp
 import asyncio
 import os
 from enum import Enum
+import logging
+
+logger = logging.getLogger('uvicorn.error')
+logger.setLevel(logging.DEBUG)
 
 class BlockType(str, Enum):
     READ_CSV = "read_csv"
     ENRICH_LEAD = "enrich_lead"
+    ENRICH_COMPANY = "enrich_company"
     FIND_EMAIL = "find_email"
     FILTER = "filter"
     SAVE_CSV = "save_csv"
@@ -32,13 +37,14 @@ class ReadCSVBlock(Block):
         super().__init__(BlockType.READ_CSV, parameters)
     
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+        logger.info("Reading file path...")
         file_path = self.parameters.get("file_path")
         if not file_path:
             raise ValueError("file_path parameter is required for Read CSV block")
         
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"CSV file not found: {file_path}")
-        
+        logger.info(f"Read file: {file_path}")
         return pd.read_csv(file_path)
 
 class EnrichLeadBlock(Block):
@@ -85,9 +91,11 @@ class EnrichLeadBlock(Block):
         """Build struct object for API request"""
         # If struct is provided as a dict, use it directly
         if isinstance(self.struct, dict) and self.struct:
+            logger.info(f'Using user-given struct: {self.struct}')
             return self.struct
         
         # Default struct if none provided - collect common fields
+        logger.warning('No struct provided. Using the default.')
         return {
             "name": "The individual's full name",
             "email": "The individual's email address",
@@ -112,6 +120,9 @@ class EnrichLeadBlock(Block):
         lead_info = self._build_lead_info(row)
         struct = self._build_struct()
         
+        logger.info(f"Enriching lead for {lead_info['name']}...")
+
+
         payload = {
             "lead_info": lead_info,
             "struct": struct
@@ -119,7 +130,7 @@ class EnrichLeadBlock(Block):
         
         # Add research_plan if provided
         if "research_plan" in self.parameters:
-            payload["research_plan"] = self.parameters["research_plan"]
+            payload["research_plan"] = self.parameters["research_plan"] # TODO: what is a research plan in the 64 api?
         
         try:
             # Set timeout to 15 minutes as per API documentation
@@ -127,6 +138,7 @@ class EnrichLeadBlock(Block):
             async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
                 if response.status == 200:
                     data = await response.json()
+                    logger.info(f"Gathered enriched data for {lead_info['name']}!")
                     return data
                 else:
                     error_text = await response.text()
@@ -160,10 +172,9 @@ class EnrichLeadBlock(Block):
                     
                     # Add each field from structured_data to the dataframe
                     for key, value in structured_data.items():
-                        col_name = f"enriched_{key}"
-                        if col_name not in result_df.columns:
-                            result_df[col_name] = None
-                        result_df.at[df.index[idx], col_name] = value
+                        if key not in result_df.columns:
+                            result_df[key] = None
+                        result_df.at[df.index[idx], key] = value
                     
                     # Also store notes and confidence_score if available
                     if "notes" in result:
@@ -180,6 +191,102 @@ class EnrichLeadBlock(Block):
                     if "enrich_error" not in result_df.columns:
                         result_df["enrich_error"] = None
                     result_df.at[df.index[idx], "enrich_error"] = result["error"]
+        
+        return result_df
+
+class EnrichCompanyBlock(Block):
+    ### TODO ###
+    def __init__(self, parameters: Dict[str, Any]):
+        super().__init__(BlockType.ENRICH_LEAD, parameters)
+        self.api_key = os.getenv("SIXTYFOUR_API_KEY")
+        self.api_base_url = os.getenv("SIXTYFOUR_API_BASE_URL", "https://api.sixtyfour.ai")
+        # struct defines what fields to collect - can be a dict or list of field descriptions
+        self.struct = self.parameters.get("struct", {})
+
+    def _build_lead():
+        ### TODO ###
+        return
+
+    def _build_struct(self) -> Dict[str, Any]:
+        """Build struct object for API request"""
+        # If struct is provided as a dict, use it directly
+        if isinstance(self.struct, dict) and self.struct:
+            logger.info(f'Using user-given struct: {self.struct}')
+            return self.struct
+        
+        # Default struct if none provided - collect common fields
+        logger.warning('No struct provided. Using the default.')
+        return {
+            "instagram_url": "Instagram url for the photography company",
+            "num_employees": "How many employees work there, give approximation if you don't have exact number",
+        }
+    
+    async def enrich_single_company(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
+        """Enrich a single lead"""
+        url = f"{self.api_base_url}/enrich-company"
+        headers = {
+            "x-api-key": self.api_key,
+            "Content-Type": "application/json"
+        }
+        
+        # Build request payload according to API spec
+        lead_info = self._build_lead(row)
+        struct = self._build_struct()
+        
+        logger.info(f"Enriching company info for {lead_info['company_name']}...") # ensure 'company_name' is key in lead_info
+
+
+        payload = {
+            "lead_info": lead_info,
+            "struct": struct
+        }
+        
+        # Add research_plan if provided
+        if "research_plan" in self.parameters:
+            payload["research_plan"] = self.parameters["research_plan"] # TODO: what is a research plan in the 64 api?
+        
+        try:
+            # Set timeout to 15 minutes as per API documentation
+            timeout = aiohttp.ClientTimeout(total=900)  # 15 minutes
+            async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
+                if response.status == 200:
+                    data = await response.json()
+                    logger.info(f"Gathered enriched company data for {lead_info['company_name']}!")
+                    return data
+                else:
+                    error_text = await response.text()
+                    return {"error": f"API error: {response.status} - {error_text}"}
+        except asyncio.TimeoutError:
+            return {"error": "Request timeout - enrich-lead endpoint can take up to 15 minutes"}
+        except Exception as e:
+            return {"error": str(e)}
+    
+    async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+        if df is None or df.empty:
+            raise ValueError("Dataframe is required for Enrich Company block")
+        
+        if not self.api_key:
+            raise ValueError("SIXTYFOUR_API_KEY environment variable is not set")
+        
+        # Create a copy to avoid modifying the original
+        result_df = df.copy()
+        
+        # Use async session for parallel API calls
+        async with aiohttp.ClientSession() as session:
+            # Create tasks for all rows
+            tasks = [self.enrich_single_company(session, row) for _, row in df.iterrows()]
+            results = await asyncio.gather(*tasks)
+            
+            # Merge results back into dataframe
+            for idx, result in enumerate(results):
+                if "error" not in result:
+                    # Extract structured_data from response
+                    structured_data = result.get("structured_data", {})
+                    
+                    ### TODO ###
+                    '''For each new 'lead' in the response, we create a new row if that person did not exist in the Df before'''
+                    '''Or we can create a new DF for just the companies we found and their details'''
+
         
         return result_df
 
@@ -223,7 +330,7 @@ class FindEmailBlock(Block):
     
     async def find_email_for_lead(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
         """Find email for a single lead"""
-        url = f"{self.api_base_url}/find-email"
+        url = f"{self.api_base_url}/find-email" 
         headers = {
             "x-api-key": self.api_key,
             "Content-Type": "application/json"
@@ -231,7 +338,9 @@ class FindEmailBlock(Block):
         
         # Build request payload according to API spec
         lead = self._build_lead(row)
-        
+
+        logger.info(f"Finding email for {lead['name']}...")
+
         payload = {
             "lead": lead,
             "mode": self.mode
@@ -241,6 +350,7 @@ class FindEmailBlock(Block):
             async with session.post(url, json=payload, headers=headers) as response:
                 if response.status == 200:
                     data = await response.json()
+                    logger.info(f"Found email for {lead['name']}!")
                     return data
                 else:
                     error_text = await response.text()
@@ -313,6 +423,15 @@ class FilterBlock(Block):
     def __init__(self, parameters: Dict[str, Any]):
         super().__init__(BlockType.FILTER, parameters)
     
+    def _convert_booleans(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Convert string 'True'/'False' to actual boolean values in all columns"""
+        df = df.copy()
+        for col in df.columns:
+            # Check if column contains string 'True'/'False' values
+            if df[col].dtype == 'object' and df[col].isin(['True', 'False']).any():
+                df[col] = df[col].map({'True': True, 'False': False})
+        return df
+    
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         if df is None or df.empty:
             raise ValueError("Dataframe is required for Filter block")
@@ -321,19 +440,36 @@ class FilterBlock(Block):
         if not condition:
             raise ValueError("condition parameter is required for Filter block")
         
-        # Safely evaluate the filter condition
-        # The condition should be a pandas expression like "df['name'].str.contains('64')"
+        # Make a copy and convert string booleans to actual booleans
+        df = self._convert_booleans(df)
+        
         try:
-            # Replace 'df' in the condition with the actual dataframe
-            # This is a simplified approach - in production, you'd want more robust parsing
-            filtered_df = eval(condition, {"df": df, "pd": pd, "__builtins__": {}})
+            logger.info(f'Filtering dataframe with condition {condition}')
+            # Use local namespace with only necessary variables
+            local_vars = {"df": df, "pd": pd}
+            # Add common string operations that might be used in conditions
+            local_vars.update({
+                'str': str,
+                'contains': lambda x, y: x.astype(str).str.contains(y, na=False),
+                'startswith': lambda x, y: x.astype(str).str.startswith(y),
+                'endswith': lambda x, y: x.astype(str).str.endswith(y),
+                'isna': pd.isna,
+                'notna': pd.notna
+            })
             
-            # If the result is a boolean series, use it to filter
-            if isinstance(filtered_df, pd.Series) and filtered_df.dtype == bool:
-                return df[filtered_df]
+            filtered_mask = eval(condition, {"__builtins__": {}}, local_vars)
+            
+            if isinstance(filtered_mask, pd.Series) and filtered_mask.dtype == bool:
+                filtered_df = df[filtered_mask]
+                logger.info(f'Filtered! Kept {len(filtered_df)} out of {len(df)} rows.')
+                return filtered_df
             else:
                 raise ValueError("Filter condition must evaluate to a boolean Series")
         except Exception as e:
+            logger.error(f"Error evaluating filter condition: {str(e)}")
+            logger.error(f"Condition was: {condition}")
+            logger.error(f"DataFrame columns: {df.columns.tolist()}")
+            logger.error(f"Sample values for 'is_American': {df['is_American'].head().tolist()}")
             raise ValueError(f"Invalid filter condition: {str(e)}")
 
 class SaveCSVBlock(Block):
@@ -350,6 +486,8 @@ class SaveCSVBlock(Block):
         if not file_path:
             raise ValueError("file_path parameter is required for Save CSV block")
         
+        logger.info(f'Saving dataframe to {file_path}')
+
         # Ensure output directory exists
         os.makedirs(os.path.dirname(file_path) if os.path.dirname(file_path) else ".", exist_ok=True)
         
@@ -357,6 +495,7 @@ class SaveCSVBlock(Block):
         df.to_csv(file_path, index=False)
         
         # Return the dataframe unchanged (for chaining)
+        logger.info('Saved!')
         return df
 
 def create_block(block_config: Dict[str, Any]) -> Block:
@@ -379,6 +518,8 @@ def create_block(block_config: Dict[str, Any]) -> Block:
         return FilterBlock(parameters)
     elif block_type == BlockType.SAVE_CSV:
         return SaveCSVBlock(parameters)
+    elif block_type == BlockType.ENRICH_COMPANY:
+        return EnrichCompanyBlock(parameters)
     else:
         raise ValueError(f"Block type {block_type} not implemented")
 

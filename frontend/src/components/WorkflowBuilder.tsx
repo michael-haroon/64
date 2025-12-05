@@ -74,11 +74,11 @@ export default function WorkflowBuilder() {
               type: MarkerType.ArrowClosed,
               width: 20,
               height: 20,
-              color: '#3b82f6',
+              color: '#000000',
             },
             style: {
               strokeWidth: 2,
-              stroke: '#3b82f6',
+              stroke: '#000000',
             },
           }))
           setEdges(edgesWithMarkers)
@@ -107,11 +107,10 @@ export default function WorkflowBuilder() {
           type: MarkerType.ArrowClosed,
           width: 20,
           height: 20,
-          color: '#3b82f6',
         },
         style: {
           strokeWidth: 2,
-          stroke: '#3b82f6',
+          stroke: '#000000',
         },
         animated: false,
       }
@@ -194,6 +193,8 @@ export default function WorkflowBuilder() {
     }
 
     // Check if nodes are connected
+    // do they really tho? What if one workflow had two streams of csv to then be joined and filtered?
+    // For the sake of simplicity, it must be connected
     const nodeIds = new Set(nodes.map((n) => n.id))
     const connectedNodes = new Set<string>()
     edges.forEach((edge) => {
@@ -247,6 +248,9 @@ export default function WorkflowBuilder() {
           if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue
           if (Array.isArray(value) && value.length === 0) continue
           cleanedParams[key] = value
+          console.log(`Key: ${key}`)
+          console.log(`Value: ${value}`)
+
         }
         
         // Set default values for specific block types
@@ -376,11 +380,11 @@ export default function WorkflowBuilder() {
               type: MarkerType.ArrowClosed,
               width: 20,
               height: 20,
-              color: '#3b82f6',
+              color: '#000000',
             },
             style: {
               strokeWidth: 2,
-              stroke: '#3b82f6',
+              stroke: '#000000',
             },
           }}
           fitView

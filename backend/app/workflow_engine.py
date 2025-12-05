@@ -40,7 +40,7 @@ class WorkflowEngine:
     
     def get_job(self, job_id: str) -> Optional[WorkflowJob]:
         """Get a job by ID"""
-        return self.jobs.get(job_id)
+        return self.jobs[job_id]
     
     def list_jobs(self) -> List[WorkflowJob]:
         """List all jobs"""

@@ -75,7 +75,7 @@ async def get_blocks():
                 "name": "Enrich Lead",
                 "description": "Enrich lead data using Sixtyfour API",
                 "parameters": {
-                    "struct": {"type": "object", "required": False, "description": "Fields to collect (e.g., {\"email\": \"The individual's email\", \"phone\": \"The individual's phone number\"}). If not provided, defaults to common fields."},
+                    "struct": {"type": "object", "required": False, "description": "Fields to collect (e.g., {\"email\": \"The individual's email\", \"phone\": \"The individual's phone number\"}). If not provided, defaults to common fields. MUST BE JSON!"},
                     "research_plan": {"type": "string", "required": False, "description": "Optional research plan to guide enrichment"}
                 }
             },
@@ -102,7 +102,16 @@ async def get_blocks():
                 "parameters": {
                     "file_path": {"type": "string", "required": True, "description": "Output file path"}
                 }
-            }
+            },
+            {
+                "type": "enrich_company",
+                "name": "Enrich Company (THIS BLOCK'S BACKEND IS NOT IMPLEMENTED YET!)",
+                "description": "Enrich company data using Sixtyfour API",
+                "parameters": {
+                    "struct": {"type": "object", "required": False, "description": "Fields to collect (e.g., {\"num_employees\": \"How many people work there? Give an estimation if the exact value is not known\"}). MUST BE JSON!"},
+                    "research_plan": {"type": "string", "required": False, "description": "Optional research plan to guide enrichment"}
+                }
+            },
         ]
     }
 

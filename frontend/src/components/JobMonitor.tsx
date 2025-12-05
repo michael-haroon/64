@@ -470,38 +470,41 @@ export default function JobMonitor() {
                                 Columns: {intermediateResult.columns.join(', ')}
                               </div>
                               {intermediateResult.sample_data && intermediateResult.sample_data.length > 0 && (
-                                <div className="mt-3 overflow-x-auto">
-                                  <table className="min-w-full text-xs border border-gray-200">
-                                    <thead className="bg-gray-50">
-                                      <tr>
-                                        {intermediateResult.columns.slice(0, 5).map((col) => (
-                                          <th key={col} className="px-2 py-1 text-left font-medium text-gray-700 border">
-                                            {col}
-                                          </th>
-                                        ))}
-                                        {intermediateResult.columns.length > 5 && (
-                                          <th className="px-2 py-1 text-left font-medium text-gray-700 border">
-                                            ...
-                                          </th>
-                                        )}
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {intermediateResult.sample_data.slice(0, 5).map((row, rowIdx) => (
-                                        <tr key={rowIdx} className="border-t">
-                                          {intermediateResult.columns.slice(0, 5).map((col) => (
-                                            <td key={col} className="px-2 py-1 border text-gray-600">
-                                              {String(row[col] || '').substring(0, 30)}
-                                              {String(row[col] || '').length > 30 ? '...' : ''}
-                                            </td>
+                                <div className="mt-3">
+                                  <div className="text-xs text-gray-500 mb-1">
+                                    Showing {intermediateResult.sample_data.length} of {intermediateResult.row_count} rows. Scroll horizontally to view all columns.
+                                  </div>
+                                  <div className="overflow-x-auto border border-gray-200 rounded">
+                                    <table className="min-w-full text-xs">
+                                      <thead className="bg-gray-50">
+                                        <tr>
+                                          {intermediateResult.columns.map((col) => (
+                                            <th 
+                                              key={col} 
+                                              className="px-3 py-2 text-left font-medium text-gray-700 border-b border-r whitespace-nowrap"
+                                            >
+                                              {col}
+                                            </th>
                                           ))}
-                                          {intermediateResult.columns.length > 5 && (
-                                            <td className="px-2 py-1 border text-gray-400">...</td>
-                                          )}
                                         </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
+                                      </thead>
+                                      <tbody>
+                                        {intermediateResult.sample_data.map((row, rowIdx) => (
+                                          <tr key={rowIdx} className="hover:bg-gray-50">
+                                            {intermediateResult.columns.map((col) => (
+                                              <td 
+                                                key={`${rowIdx}-${col}`} 
+                                                className="px-3 py-2 border-b border-r text-gray-600 whitespace-nowrap"
+                                                title={String(row[col] || '')}
+                                              >
+                                                {String(row[col] || '')}
+                                              </td>
+                                            ))}
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
                                 </div>
                               )}
                             </>

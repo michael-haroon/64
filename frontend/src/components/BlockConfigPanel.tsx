@@ -78,6 +78,8 @@ export default function BlockConfigPanel({ node, onClose, onUpdate }: BlockConfi
       )
     }
 
+    // TODO: add configuration for enrich_company block
+
     if (param.type === 'string') {
       return (
         <input

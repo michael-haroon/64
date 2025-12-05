@@ -40,3 +40,5 @@ Thumbs.db
 output/
 results/
 
+# 64 API
+sixtyfour/lib/ */
