@@ -49,7 +49,7 @@ class ApiClient {
   private baseUrl: string
 
   constructor() {
-    // In Next.js, we can use relative URLs for API routes
+    // Use relative URLs since we're proxying through Next.js API routes
     this.baseUrl = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000'
   }
 

@@ -1,22 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { JobsListResponse } from '@/lib/types';
-import { workflowEngine } from '@/lib/workflow-engine';
 
 export async function GET() {
   try {
-    const jobs = workflowEngine.listJobs();
+    // Proxy to the FastAPI backend
+    const response = await fetch('http://localhost:8000/api/jobs');
 
-    const response: JobsListResponse = {
-      jobs: jobs.map(job => ({
-        job_id: job.job_id,
-        name: job.name,
-        status: job.status,
-        progress: job.progress,
-        created_at: job.created_at.toISOString()
-      }))
-    };
+    if (!response.ok) {
+      const errorData = await response.text();
+      throw new Error(`Backend error: ${response.status} - ${errorData}`);
+    }
 
-    return NextResponse.json(response);
+    const data = await response.json();
+    return NextResponse.json(data);
   } catch (error) {
     console.error('Error listing jobs:', error);
     return NextResponse.json(

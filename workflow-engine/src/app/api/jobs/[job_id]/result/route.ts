@@ -1,7 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { workflowEngine } from '@/lib/workflow-engine';
-import fs from 'fs/promises';
-import path from 'path';
 
 export async function GET(
   request: NextRequest,
@@ -9,38 +6,28 @@ export async function GET(
 ) {
   try {
     const { job_id } = await params;
-    const job = workflowEngine.getJob(job_id);
+    
+    // Proxy to the FastAPI backend
+    const response = await fetch(`http://localhost:8000/api/jobs/${job_id}/result`);
 
-    if (!job) {
-      return NextResponse.json(
-        { error: 'Job not found' },
-        { status: 404 }
-      );
+    if (!response.ok) {
+      if (response.status === 404) {
+        return NextResponse.json(
+          { error: 'Result file not found' },
+          { status: 404 }
+        );
+      }
+      const errorData = await response.text();
+      throw new Error(`Backend error: ${response.status} - ${errorData}`);
     }
 
-    if (!job.result_path) {
-      return NextResponse.json(
-        { error: 'Result file not found' },
-        { status: 404 }
-      );
-    }
-
-    try {
-      await fs.access(job.result_path);
-    } catch {
-      return NextResponse.json(
-        { error: 'Result file not found on disk' },
-        { status: 404 }
-      );
-    }
-
-    // Read the file and return it
-    const fileContent = await fs.readFile(job.result_path);
-    const filename = path.basename(job.result_path);
+    // Get the file content from the backend response
+    const fileContent = await response.arrayBuffer();
+    const filename = response.headers.get('content-disposition')?.split('filename=')[1]?.replace(/"/g, '') || 'result.csv';
 
     return new NextResponse(fileContent, {
       headers: {
-        'Content-Type': 'text/csv',
+        'Content-Type': response.headers.get('content-type') || 'text/csv',
         'Content-Disposition': `attachment; filename="${filename}"`,
       },
     });
