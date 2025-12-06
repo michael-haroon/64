@@ -132,7 +132,7 @@ export default function BlockConfigPanel({ node, onClose, onUpdate }: BlockConfi
               </label>
               {renderInput(key, param)}
               {param.description && (
-                <p className="text-xs text-gray-500 mt-1">{param.description}</p>
+                <p className="text-xs text-gray-500 mt-1 whitespace-pre-line">{param.description}</p>
               )}
             </div>
           ))}

@@ -72,7 +72,13 @@ class ApiClient {
   }
 
   async getBlocks(): Promise<{ blocks: Block[] }> {
-    return this.request('/api/blocks')
+    return this.request('/api/blocks', {
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Pragma': 'no-cache',
+        'Expires': '0'
+      }
+    })
   }
 
   async executeWorkflow(request: WorkflowRequest): Promise<JobResponse> {

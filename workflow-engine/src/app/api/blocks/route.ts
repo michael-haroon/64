@@ -34,7 +34,7 @@ export async function GET() {
         name: 'Filter',
         description: 'Filter rows based on conditions',
         parameters: {
-          condition: { type: 'string', required: true, description: 'Filter condition (e.g., "df[\'name\'].includes(\'64\')")' }
+          condition: { type: 'string', required: true, description: 'Filter condition (e.g., "df[\'name\'].includes(\'64\')", "df[\'is_american_edu\'] == \'false\'", "df[\'company\'].str.contains(\'tech\', case=False)"). All values are strings!' }
         }
       },
       {

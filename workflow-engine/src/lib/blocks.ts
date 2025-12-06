@@ -27,7 +27,14 @@ export class DataFrameUtils {
         skip_empty_lines: true,
         trim: true
       });
-      return records;
+      // Convert all values to strings
+      return records.map((row: any) => {
+        const stringRow: Record<string, string> = {};
+        for (const [key, value] of Object.entries(row)) {
+          stringRow[key] = String(value || '');
+        }
+        return stringRow;
+      });
     } catch (error) {
       throw new Error(`Failed to read CSV file: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -51,27 +58,33 @@ export class DataFrameUtils {
   }
 
   static filter(df: any[], condition: string): any[] {
-    // Simple filter evaluation - in production, use a proper expression parser
+    // Simple filter evaluation - convert pandas-like syntax to JavaScript
     try {
-      // This is a simplified version - you might want to use a proper expression parser
-      const func = new Function('df', 'pd', 'str', 'contains', 'startswith', 'endswith', 'isna', 'notna', 
-        `return df.filter(row => { 
-          try {
-            const localRow = row;
-            const localDf = df;
-            return ${condition.replace(/df\[/g, 'localRow[').replace(/pd\./g, 'localDf.')};
-          } catch (e) {
-            return false;
-          }
-        })`);
+      // Convert common pandas patterns to JavaScript
+      let jsCondition = condition
+        // Convert df['column'].str.contains('value', case=False) to String(row['column']).includes('value')
+        .replace(/df\[\s*'([^']+)\s*'\s*\]\.str\.contains\s*\(\s*'([^']+)\s*'\s*,\s*case\s*=\s*False\s*\)/g, 
+           "String(row['$1']).toLowerCase().includes('$2'.toLowerCase())")
+        // Convert df['column'].str.contains('value') to String(row['column']).includes('value')
+        .replace(/df\[\s*'([^']+)\s*'\s*\]\.str\.contains\s*\(\s*'([^']+)\s*'\s*\)/g, 
+           "String(row['$1']).includes('$2')")
+        // Convert df['column'] == 'value' to String(row['column']) == 'value'
+        .replace(/df\[\s*'([^']+)\s*'\s*\]\s*==\s*'([^']+)\s*'/g, 
+           "String(row['$1']) == '$2'")
+        // Convert df['column'] != 'value' to String(row['column']) != 'value'
+        .replace(/df\[\s*'([^']+)\s*'\s*\]\s*!=\s*'([^']+)\s*'/g, 
+           "String(row['$1']) != '$2'")
+        // Convert df['column'] to String(row['column'])
+        .replace(/df\[\s*'([^']+)\s*'\s*\]/g, "String(row['$1'])");
       
-      return func(df, df, String, 
-        (field: string, value: string) => df.some(row => String(row[field] || '').includes(value)),
-        (field: string, value: string) => df.some(row => String(row[field] || '').startsWith(value)),
-        (field: string, value: string) => df.some(row => String(row[field] || '').endsWith(value)),
-        (value: any) => value === null || value === undefined || value === '',
-        (value: any) => value !== null && value !== undefined && value !== ''
-      );
+      const filterFunc = new Function('row', 
+        `try {
+          return ${jsCondition.replace(/df\[/g, 'row[').replace(/pd\./g, '')};
+        } catch (e) {
+          return false;
+        }`) as (row: any) => boolean;
+      
+      return df.filter(filterFunc);
     } catch (error) {
       throw new Error(`Invalid filter condition: ${error}`);
     }
@@ -184,6 +197,24 @@ export class EnrichLeadBlock extends Block {
       if (response.ok) {
         const data = await response.json();
         console.log(`Gathered enriched data for ${leadInfo.name}!`);
+        console.log('=== API Response Debug ===');
+        console.log('Full response:', JSON.stringify(data, null, 2));
+        
+        if (data.structured_data) {
+          console.log('Structured data keys:', Object.keys(data.structured_data));
+          
+          // Check for boolean fields and their types
+          Object.entries(data.structured_data).forEach(([key, value]) => {
+            if (key.includes('american') || key.includes('bool') || typeof value === 'boolean' || (typeof value === 'string' && (value.includes('true') || value.includes('false')))) {
+              console.log(`Field: ${key}`);
+              console.log(`  Value: ${value}`);
+              console.log(`  Type: ${typeof value}`);
+              console.log(`  Is string with colon: ${typeof value === 'string' && value.startsWith(':')}`);
+            }
+          });
+        }
+        
+        console.log('=== End Debug ===');
         return data;
       } else {
         const errorText = await response.text();
@@ -205,45 +236,56 @@ export class EnrichLeadBlock extends Block {
 
     const resultDf = [...df];
 
-    // Process rows in parallel
+    // Process rows in parallel and collect results
     const promises = resultDf.map(async (row, idx) => {
       const result = await this.enrichSingleLead(row);
-      
+      return { idx, result };
+    });
+
+    const enrichedResults = await Promise.all(promises);
+
+    // Collect all potential new columns first
+    const allNewColumns = new Set<string>();
+    enrichedResults.forEach(({ result }) => {
       if (!result.error) {
         const structuredData = result.structured_data || {};
-        
-        // Add each field from structured_data to the dataframe
-        for (const [key, value] of Object.entries(structuredData)) {
-          if (!(key in resultDf[idx])) {
-            resultDf.forEach(row => row[key] = null);
-          }
-          resultDf[idx][key] = value;
-        }
-
-        // Store notes and confidence_score if available
-        if (result.notes) {
-          if (!('enriched_notes' in resultDf[idx])) {
-            resultDf.forEach(row => row.enriched_notes = null);
-          }
-          resultDf[idx].enriched_notes = result.notes;
-        }
-
-        if (result.confidence_score !== undefined) {
-          if (!('enriched_confidence_score' in resultDf[idx])) {
-            resultDf.forEach(row => row.enriched_confidence_score = null);
-          }
-          resultDf[idx].enriched_confidence_score = result.confidence_score;
-        }
+        Object.keys(structuredData).forEach(key => allNewColumns.add(key));
+        if (result.notes) allNewColumns.add('enriched_notes');
+        if (result.confidence_score !== undefined) allNewColumns.add('enriched_confidence_score');
       } else {
-        // Store error in a column
-        if (!('enrich_error' in resultDf[idx])) {
-          resultDf.forEach(row => row.enrich_error = null);
-        }
-        resultDf[idx].enrich_error = result.error;
+        allNewColumns.add('enrich_error');
       }
     });
 
-    await Promise.all(promises);
+    // Initialize all new columns with null values for all rows
+    allNewColumns.forEach(column => {
+      resultDf.forEach(row => row[column] = null);
+    });
+
+    // Apply the enrichment results
+    enrichedResults.forEach(({ idx, result }) => {
+      if (!result.error) {
+        const structuredData = result.structured_data || {};
+        
+        // Add each field from structured_data to the dataframe as strings
+        for (const [key, value] of Object.entries(structuredData)) {
+          resultDf[idx][key] = String(value);
+        }
+
+        // Store notes and confidence_score if available as strings
+        if (result.notes) {
+          resultDf[idx].enriched_notes = String(result.notes);
+        }
+
+        if (result.confidence_score !== undefined) {
+          resultDf[idx].enriched_confidence_score = String(result.confidence_score);
+        }
+      } else {
+        // Store error in a column as string
+        resultDf[idx].enrich_error = String(result.error);
+      }
+    });
+
     return resultDf;
   }
 }
@@ -352,43 +394,54 @@ export class FindEmailBlock extends Block {
 
     const resultDf = [...df];
 
-    // Process rows in parallel
+    // Process rows in parallel and collect results
     const promises = resultDf.map(async (row, idx) => {
       const result = await this.findEmailForLead(row);
-      
+      return { idx, result };
+    });
+
+    const emailResults = await Promise.all(promises);
+
+    // Collect all potential new columns first
+    const allNewColumns = new Set<string>();
+    emailResults.forEach(({ result }) => {
+      if (!result.error) {
+        const foundEmail = this.extractEmailFromResult(result);
+        if (foundEmail) allNewColumns.add('found_email');
+        if (result.email) allNewColumns.add('found_email_data');
+        if (this.mode === 'PERSONAL' && result.personal_email) allNewColumns.add('found_personal_email_data');
+      } else {
+        allNewColumns.add('find_email_error');
+      }
+    });
+
+    // Initialize all new columns with null values for all rows
+    allNewColumns.forEach(column => {
+      resultDf.forEach(row => row[column] = null);
+    });
+
+    // Apply the email results
+    emailResults.forEach(({ idx, result }) => {
       if (!result.error) {
         // Extract email from result
         const foundEmail = this.extractEmailFromResult(result);
         if (foundEmail) {
-          if (!('found_email' in resultDf[idx])) {
-            resultDf.forEach(row => row.found_email = null);
-          }
-          resultDf[idx].found_email = foundEmail;
+          resultDf[idx].found_email = String(foundEmail);
         }
 
         // Store full email data for reference
         if (result.email) {
-          if (!('found_email_data' in resultDf[idx])) {
-            resultDf.forEach(row => row.found_email_data = null);
-          }
           resultDf[idx].found_email_data = JSON.stringify(result.email);
         }
 
         if (this.mode === 'PERSONAL' && result.personal_email) {
-          if (!('found_personal_email_data' in resultDf[idx])) {
-            resultDf.forEach(row => row.found_personal_email_data = null);
-          }
           resultDf[idx].found_personal_email_data = JSON.stringify(result.personal_email);
         }
       } else {
-        if (!('find_email_error' in resultDf[idx])) {
-          resultDf.forEach(row => row.find_email_error = null);
-        }
-        resultDf[idx].find_email_error = result.error;
+        resultDf[idx].find_email_error = String(result.error);
       }
     });
 
-    await Promise.all(promises);
     return resultDf;
   }
 }

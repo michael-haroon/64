@@ -17,7 +17,7 @@ import 'reactflow/dist/style.css'
 import BlockNode from './BlockNode'
 import BlockConfigPanel from './BlockConfigPanel'
 import { api, BlockConfig } from '@/lib/api'
-import { Play } from 'lucide-react'
+import { Play, RefreshCw } from 'lucide-react'
 
 const nodeTypes: NodeTypes = {
   block: BlockNode,
@@ -97,6 +97,10 @@ export default function WorkflowBuilder() {
     } catch (error) {
       console.error('Failed to load blocks:', error)
     }
+  }
+
+  const refreshBlocks = async () => {
+    await loadAvailableBlocks()
   }
 
   const onConnect = useCallback(
@@ -320,7 +324,16 @@ export default function WorkflowBuilder() {
       {/* Sidebar */}
       <div className="w-64 bg-white border-r border-gray-200 flex flex-col">
         <div className="p-4 border-b border-gray-200">
-          <h2 className="font-semibold text-gray-900 mb-2">Blocks</h2>
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="font-semibold text-gray-900">Blocks</h2>
+            <button
+              onClick={refreshBlocks}
+              className="p-1 text-gray-400 hover:text-gray-600 transition-colors"
+              title="Refresh blocks"
+            >
+              <RefreshCw size={16} />
+            </button>
+          </div>
           <p className="text-xs text-gray-600 mb-4">Drag blocks to canvas or click to add</p>
           
           <div className="space-y-2">
