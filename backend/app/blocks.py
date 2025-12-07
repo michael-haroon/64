@@ -142,6 +142,7 @@ class EnrichLeadBlock(Block):
                 if response.status == 200:
                     data = await response.json()
                     logger.info(f"Gathered enriched data for {lead_info['name']}!")
+                    logger.info(f'Datatype: {type(data)}')
                     return data
                 else:
                     error_text = await response.text()
@@ -256,6 +257,7 @@ class EnrichCompanyBlock(Block):
                 if response.status == 200:
                     data = await response.json()
                     logger.info(f"Gathered enriched company data for {lead_info['company_name']}!")
+                    logger.info(f'Datatype: {type(data)}')
                     return data
                 else:
                     error_text = await response.text()
