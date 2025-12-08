@@ -13,7 +13,7 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "incremental": true,
-    "types": ["react", "react-dom"],
+    "types": ["react", "react-dom", "jest", "@testing-library/jest-dom"],
     "plugins": [
       {
         "name": "next"

@@ -13,7 +13,6 @@ services:
       - SIXTYFOUR_API_BASE_URL=${SIXTYFOUR_API_BASE_URL:-https://api.sixtyfour.ai}
     volumes:
       - ./data:/app/data
-      - ./uploads:/app/uploads
     depends_on:
       - redis
       - postgres
@@ -63,7 +62,6 @@ services:
       - SIXTYFOUR_API_BASE_URL=${SIXTYFOUR_API_BASE_URL:-https://api.sixtyfour.ai}
     volumes:
       - ./data:/app/data
-      - ./uploads:/app/uploads
     depends_on:
       - redis
       - postgres
