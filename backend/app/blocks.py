@@ -39,15 +39,16 @@ class ReadCSVBlock(Block):
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         logger.info("Reading file path...")
         file_path = self.parameters.get("file_path")
-        if not file_path:
+        container_path = os.path.join("/app/data", file_path)
+        if not container_path:
             raise ValueError("file_path parameter is required for Read CSV block")
         
-        if not os.path.exists(file_path):
-            raise FileNotFoundError(f"CSV file not found: {file_path}")
-        logger.info(f"Read file: {file_path}")
+        if not os.path.exists(container_path):
+            raise FileNotFoundError(f"CSV file not found.\n Container path: {container_path}\n Host path: {file_path}")
+        logger.info(f"Read file!\n Container path: {container_path}\n Host path: {file_path}")
         
         # Read CSV and convert all values to strings
-        df = pd.read_csv(file_path)
+        df = pd.read_csv(container_path)
         return df.astype(str)
 
 class EnrichLeadBlock(Block):
@@ -64,29 +65,32 @@ class EnrichLeadBlock(Block):
         """Build lead_info object from dataframe row"""
         lead_info = {}
         
+        # Convert column names to lowercase for case-insensitive matching
+        columns_lower = {col.lower(): col for col in row.index}
+        
         # Map common column names to lead_info fields
-        if "name" in row.index and pd.notna(row["name"]):
-            lead_info["name"] = str(row["name"])
-        if "first_name" in row.index and pd.notna(row["first_name"]):
-            lead_info["first_name"] = str(row["first_name"])
-        if "last_name" in row.index and pd.notna(row["last_name"]):
-            lead_info["last_name"] = str(row["last_name"])
-        if "company" in row.index and pd.notna(row["company"]):
-            lead_info["company"] = str(row["company"])
-        if "email" in row.index and pd.notna(row["email"]):
-            lead_info["email"] = str(row["email"])
-        if "linkedin" in row.index and pd.notna(row["linkedin"]):
-            lead_info["linkedin"] = str(row["linkedin"])
-        elif "linkedin_url" in row.index and pd.notna(row["linkedin_url"]):
-            lead_info["linkedin"] = str(row["linkedin_url"])
-        if "title" in row.index and pd.notna(row["title"]):
-            lead_info["title"] = str(row["title"])
-        if "company_location" in row.index and pd.notna(row["company_location"]):
-            lead_info["location"] = str(row["company_location"])
-        elif "location" in row.index and pd.notna(row["location"]):
-            lead_info["location"] = str(row["location"])
-        if "phone" in row.index and pd.notna(row["phone"]):
-            lead_info["phone"] = str(row["phone"])
+        if "name" in columns_lower and pd.notna(row[columns_lower["name"]]):
+            lead_info["name"] = str(row[columns_lower["name"]])
+        if "first_name" in columns_lower and pd.notna(row[columns_lower["first_name"]]):
+            lead_info["first_name"] = str(row[columns_lower["first_name"]])
+        if "last_name" in columns_lower and pd.notna(row[columns_lower["last_name"]]):
+            lead_info["last_name"] = str(row[columns_lower["last_name"]])
+        if "company" in columns_lower and pd.notna(row[columns_lower["company"]]):
+            lead_info["company"] = str(row[columns_lower["company"]])
+        if "email" in columns_lower and pd.notna(row[columns_lower["email"]]):
+            lead_info["email"] = str(row[columns_lower["email"]])
+        if "linkedin" in columns_lower and pd.notna(row[columns_lower["linkedin"]]):
+            lead_info["linkedin"] = str(row[columns_lower["linkedin"]])
+        elif "linkedin_url" in columns_lower and pd.notna(row[columns_lower["linkedin_url"]]):
+            lead_info["linkedin"] = str(row[columns_lower["linkedin_url"]])
+        if "title" in columns_lower and pd.notna(row[columns_lower["title"]]):
+            lead_info["title"] = str(row[columns_lower["title"]])
+        if "company_location" in columns_lower and pd.notna(row[columns_lower["company_location"]]):
+            lead_info["location"] = str(row[columns_lower["company_location"]])
+        elif "location" in columns_lower and pd.notna(row[columns_lower["location"]]):
+            lead_info["location"] = str(row[columns_lower["location"]])
+        if "phone" in columns_lower and pd.notna(row[columns_lower["phone"]]):
+            lead_info["phone"] = str(row[columns_lower["phone"]])
         
         return lead_info
     
@@ -307,30 +311,34 @@ class FindEmailBlock(Block):
     
     def _build_lead(self, row: pd.Series) -> Dict[str, Any]:
         """Build lead object from dataframe row"""
+        # TODO: a more robust lead will iterate over all columns and use that to build the lead
         lead = {}
         
+        # Convert column names to lowercase for case-insensitive matching
+        columns_lower = {col.lower(): col for col in row.index}
+        
         # Handle name field - can be full name or split
-        if "name" in row.index and pd.notna(row["name"]):
-            lead["name"] = str(row["name"])
-        elif "first_name" in row.index or "last_name" in row.index:
+        if "name" in columns_lower and pd.notna(row[columns_lower["name"]]):
+            lead["name"] = str(row[columns_lower["name"]])
+        elif "first_name" in columns_lower or "last_name" in columns_lower:
             name_parts = []
-            if "first_name" in row.index and pd.notna(row["first_name"]):
-                name_parts.append(str(row["first_name"]))
-            if "last_name" in row.index and pd.notna(row["last_name"]):
-                name_parts.append(str(row["last_name"]))
+            if "first_name" in columns_lower and pd.notna(row[columns_lower["first_name"]]):
+                name_parts.append(str(row[columns_lower["first_name"]]))
+            if "last_name" in columns_lower and pd.notna(row[columns_lower["last_name"]]):
+                name_parts.append(str(row[columns_lower["last_name"]]))
             if name_parts:
                 lead["name"] = " ".join(name_parts)
         
-        if "company" in row.index and pd.notna(row["company"]):
-            lead["company"] = str(row["company"])
-        if "title" in row.index and pd.notna(row["title"]):
-            lead["title"] = str(row["title"])
-        if "phone" in row.index and pd.notna(row["phone"]):
-            lead["phone"] = str(row["phone"])
-        if "linkedin" in row.index and pd.notna(row["linkedin"]):
-            lead["linkedin"] = str(row["linkedin"])
-        elif "linkedin_url" in row.index and pd.notna(row["linkedin_url"]):
-            lead["linkedin"] = str(row["linkedin_url"])
+        if "company" in columns_lower and pd.notna(row[columns_lower["company"]]):
+            lead["company"] = str(row[columns_lower["company"]])
+        if "title" in columns_lower and pd.notna(row[columns_lower["title"]]):
+            lead["title"] = str(row[columns_lower["title"]])
+        if "phone" in columns_lower and pd.notna(row[columns_lower["phone"]]):
+            lead["phone"] = str(row[columns_lower["phone"]])
+        if "linkedin" in columns_lower and pd.notna(row[columns_lower["linkedin"]]):
+            lead["linkedin"] = str(row[columns_lower["linkedin"]])
+        elif "linkedin_url" in columns_lower and pd.notna(row[columns_lower["linkedin_url"]]):
+            lead["linkedin"] = str(row[columns_lower["linkedin_url"]])
         
         return lead
     
@@ -345,6 +353,7 @@ class FindEmailBlock(Block):
         # Build request payload according to API spec
         lead = self._build_lead(row)
 
+        # NOTE: the backend assumes the csv has the column 'name'!
         logger.info(f"Finding email for {lead['name']}...")
 
         payload = {
@@ -430,15 +439,6 @@ class FilterBlock(Block):
     def __init__(self, parameters: Dict[str, Any]):
         super().__init__(BlockType.FILTER, parameters)
     
-    def _convert_booleans(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Convert string 'True'/'False' to actual boolean values in all columns"""
-        df = df.copy()
-        for col in df.columns:
-            # Check if column contains string 'True'/'False' values
-            if df[col].dtype == 'object' and df[col].isin(['True', 'False']).any():
-                df[col] = df[col].map({'True': True, 'False': False})
-        return df
-    
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         if df is None or df.empty:
             raise ValueError("Dataframe is required for Filter block")
@@ -446,26 +446,11 @@ class FilterBlock(Block):
         condition = self.parameters.get("condition")
         if not condition:
             raise ValueError("condition parameter is required for Filter block")
-        
-        # Make a copy and convert string booleans to actual booleans
-        df = self._convert_booleans(df)
-        
+                
         try:
             logger.info(f'Filtering dataframe with condition {condition}')
-            # Use local namespace with only necessary variables
-            local_vars = {"df": df.copy(), "pd": pd}
-            # Add common string operations that might be used in conditions
-            local_vars.update({
-                'str': str,
-                'contains': lambda x, y: x.astype(str).str.contains(y, na=False),
-                'startswith': lambda x, y: x.astype(str).str.startswith(y),
-                'endswith': lambda x, y: x.astype(str).str.endswith(y),
-                'isna': pd.isna,
-                'notna': pd.notna
-            })
-            
             # Create a safe evaluation environment
-            filtered_mask = eval(condition, {"__builtins__": {}}, local_vars)
+            filtered_mask = eval(condition)
             
             if isinstance(filtered_mask, pd.Series) and filtered_mask.dtype == bool:
                 filtered_df = df[filtered_mask]
@@ -498,13 +483,15 @@ class SaveCSVBlock(Block):
         if not file_path:
             raise ValueError("file_path parameter is required for Save CSV block")
         
-        logger.info(f'Saving dataframe to {file_path}')
+        container_path = os.path.join("/app/data", file_path)
+
+        logger.info(f'Saving dataframe. Container path: {container_path}\n Host path: {file_path}')
 
         # Ensure output directory exists
-        os.makedirs(os.path.dirname(file_path) if os.path.dirname(file_path) else ".", exist_ok=True)
+        os.makedirs(os.path.dirname(container_path) if os.path.dirname(container_path) else ".", exist_ok=True)
         
         # Save to CSV
-        df.to_csv(file_path, index=False)
+        df.to_csv(container_path, index=False)
         
         # Return the dataframe unchanged (for chaining) - ensure all values are strings
         logger.info('Saved!')

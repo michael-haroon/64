@@ -42,3 +42,6 @@ results/
 
 # 64 API
 sixtyfour/lib/
+
+# environment varaibles
+.env

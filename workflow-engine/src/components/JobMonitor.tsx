@@ -117,8 +117,10 @@ export default function JobMonitor() {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'completed':
+      case 'success':  // Handle backend SUCCESS status
         return <CheckCircle className="text-green-500" size={20} />
       case 'failed':
+      case 'failure':  // Handle backend FAILURE status
         return <XCircle className="text-red-500" size={20} />
       case 'running':
         return <Loader className="text-blue-500 animate-spin" size={20} />
@@ -130,8 +132,10 @@ export default function JobMonitor() {
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'completed':
+      case 'success':  // Handle backend SUCCESS status
         return 'bg-green-100 text-green-800'
       case 'failed':
+      case 'failure':  // Handle backend FAILURE status
         return 'bg-red-100 text-red-800'
       case 'running':
         return 'bg-blue-100 text-blue-800'
@@ -372,6 +376,7 @@ export default function JobMonitor() {
                       const isCurrent = selectedJob.status === 'running' && 
                         selectedJob.current_block_index === blockIdx
                       const isFuture = !isCompleted && !isCurrent && 
+                        blockIdx > (selectedJob.current_block_index || -1) &&
                         (selectedJob.status === 'running' || selectedJob.status === 'pending')
                       const isFailed = selectedJob.status === 'failed' && 
                         selectedJob.current_block_index === blockIdx
@@ -463,8 +468,8 @@ export default function JobMonitor() {
                             ) : null
                           })()}
                           
-                          {/* Show completed step data */}
-                          {isCompleted && intermediateResult && (
+                          {/* Show step data when available */}
+                          {intermediateResult && (
                             <>
                               <div className="text-sm text-gray-600 mb-2">
                                 Columns: {intermediateResult.columns.join(', ')}
@@ -472,11 +477,11 @@ export default function JobMonitor() {
                               {intermediateResult.sample_data && intermediateResult.sample_data.length > 0 && (
                                 <div className="mt-3">
                                   <div className="text-xs text-gray-500 mb-1">
-                                    Showing {intermediateResult.sample_data.length} of {intermediateResult.row_count} rows. Scroll horizontally to view all columns.
+                                    Showing {intermediateResult.sample_data.length} of {intermediateResult.row_count} rows. Scroll to view all data.
                                   </div>
-                                  <div className="overflow-x-auto border border-gray-200 rounded">
+                                  <div className="max-h-96 overflow-auto border border-gray-200 rounded">
                                     <table className="min-w-full text-xs">
-                                      <thead className="bg-gray-50">
+                                      <thead className="bg-gray-50 sticky top-0">
                                         <tr>
                                           {intermediateResult.columns.map((col) => (
                                             <th 
@@ -510,7 +515,7 @@ export default function JobMonitor() {
                             </>
                           )}
                           
-                          {/* Show current step status */}
+                          {/* Show current step status only if no data yet */}
                           {isCurrent && !intermediateResult && (
                             <div className="text-sm text-gray-600">
                               Processing... Results will appear here when this step completes.

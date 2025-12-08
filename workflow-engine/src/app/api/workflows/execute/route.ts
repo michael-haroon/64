@@ -5,7 +5,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     
     // Proxy to the FastAPI backend
-    const response = await fetch('http://localhost:8000/api/workflows/execute', {
+    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/workflows/execute`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
