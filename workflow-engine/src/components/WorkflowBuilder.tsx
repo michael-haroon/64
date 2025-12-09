@@ -225,11 +225,68 @@ export default function WorkflowBuilder() {
     return null
   }
 
+  const getEmptyBlockWarnings = (): string[] => {
+    const warnings: string[] = []
+    
+    for (const node of nodes) {
+      const params = node.data.parameters || {}
+      
+      if (node.data.type === 'enrich_lead') {
+        const struct = params.struct
+        if (!struct || (typeof struct === 'object' && Object.keys(struct).length === 0)) {
+          warnings.push(
+            `Enrich Lead block is empty - using default struct:
+              {
+                "name": "The individual's full name",
+                "email": "The individual's email address",
+                "phone": "The individual's phone number",
+                "company": "The company the individual is associated with",
+                "title": "The individual's job title",
+                "linkedin": "LinkedIn URL for the person",
+                "website": "Company website URL",
+                "location": "The individual's location and/or company location",
+                "industry": "Industry the person operates in"
+              }`
+          );
+        }
+
+      }
+      
+      if (node.data.type === 'filter') {
+        const condition = params.condition
+        if (!condition || (typeof condition === 'string' && condition.trim() === '')) {
+          warnings.push('Filter block has no condition - the filter step will be skipped')
+        }
+      }
+      
+      if (node.data.type === 'save_csv') {
+        const filePath = params.file_path
+        if (!filePath || (typeof filePath === 'string' && filePath.trim() === '')) {
+          warnings.push('Save CSV block has no file path - the file will save to default data directory')
+        }
+      }
+    }
+    
+    return warnings
+  }
+
   const executeWorkflow = async () => {
     const error = validateWorkflow()
     if (error) {
       alert(error)
       return
+    }
+
+    // Check for empty block warnings
+    const warnings = getEmptyBlockWarnings()
+    if (warnings.length > 0) {
+      const warningMessage = warnings.join('\n\n')
+      const confirmed = window.confirm(
+        `Warning:\n\n${warningMessage}\n\nDo you want to continue with execution?`
+      )
+      if (!confirmed) {
+        return
+      }
     }
 
     // Build block order from graph

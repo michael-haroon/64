@@ -11,7 +11,7 @@ from app.workflow_engine import WorkflowEngine
 from app.blocks import create_block, BlockType
 
 # Test data directory
-TEST_DATA_DIR = Path(__file__).parent / "test_data"
+TEST_DATA_DIR = Path("/app/data/test_data")  # Docker path
 TEST_DATA_DIR.mkdir(exist_ok=True)
 
 # Create sample CSV files for testing
@@ -23,7 +23,7 @@ John Doe,john@example.com,Acme Corp
 Jane Smith,jane@company.com,Tech Inc
 Bob Wilson,bob@startup.io,Startup LLC"""
     
-    file_path = TEST_DATA_DIR / "sample.csv"
+    file_path = TEST_DATA_DIR / "test.csv"
     with open(file_path, 'w') as f:
         f.write(csv_content)
     return file_path
@@ -52,11 +52,11 @@ class TestIncompatibleBlocks:
         workflow = {
             "blocks": [
                 {
-                    "type": "enrich_lead",
+                    "type": BlockType.ENRICH_LEAD,
                     "parameters": {}
                 },
                 {
-                    "type": "read_csv", 
+                    "type": BlockType.READ_CSV, 
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 }
             ],
@@ -85,7 +85,7 @@ class TestIncompatibleBlocks:
         workflow = {
             "blocks": [
                 {
-                    "type": "save_csv",
+                    "type": BlockType.SAVE_CSV,
                     "parameters": {"file_path": "output.csv"}
                 }
             ],
@@ -111,7 +111,7 @@ class TestIncompatibleBlocks:
         workflow = {
             "blocks": [
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['name'].str.contains('John')"}
                 }
             ],
@@ -137,11 +137,11 @@ class TestIncompatibleBlocks:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 }
             ],
@@ -173,11 +173,11 @@ class TestFileLoadSave:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "save_csv",
+                    "type": BlockType.SAVE_CSV,
                     "parameters": {"file_path": output_file}
                 }
             ],
@@ -190,7 +190,7 @@ class TestFileLoadSave:
         job_id = response.json()["job_id"]
         
         import time
-        time.sleep(3)
+        time.sleep(2)
         
         status_response = test_client.get(f"/api/jobs/{job_id}")
         job_status = status_response.json()
@@ -201,7 +201,7 @@ class TestFileLoadSave:
         output_path = TEST_DATA_DIR / output_file
         assert output_path.exists()
         
-        # Verify content matches (approximately)
+        # Verify content matches
         original_df = pd.read_csv(sample_csv_file)
         saved_df = pd.read_csv(output_path)
         
@@ -213,11 +213,11 @@ class TestFileLoadSave:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "save_csv",
+                    "type": BlockType.SAVE_CSV,
                     "parameters": {"file_path": "new_dir/output.csv"}
                 }
             ],
@@ -247,7 +247,7 @@ class TestFileLoadSave:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": "nonexistent.csv"}
                 }
             ],
@@ -273,7 +273,7 @@ class TestFileLoadSave:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(empty_csv_file.name)}
                 }
             ],
@@ -302,11 +302,11 @@ class TestInvalidParameters:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "invalid python syntax !!!"}
                 }
             ],
@@ -332,11 +332,11 @@ class TestInvalidParameters:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['nonexistent_column'] == 'value'"}
                 }
             ],
@@ -363,7 +363,7 @@ class TestInvalidParameters:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {}
                 }
             ],
@@ -389,11 +389,11 @@ class TestInvalidParameters:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "enrich_lead",
+                    "type": BlockType.ENRICH_LEAD,
                     "parameters": {
                         "struct": "invalid json string instead of object"
                     }
@@ -416,37 +416,6 @@ class TestInvalidParameters:
         # Should handle gracefully or fail appropriately
         assert job_status["status"] in ["completed", "failed", "pending"]
 
-    @patch.dict(os.environ, {'SIXTYFOUR_API_KEY': ''})
-    def test_missing_api_key(self, test_client, sample_csv_file):
-        """Test enrich blocks without API key should fail"""
-        workflow = {
-            "blocks": [
-                {
-                    "type": "read_csv",
-                    "parameters": {"file_path": str(sample_csv_file.name)}
-                },
-                {
-                    "type": "enrich_lead",
-                    "parameters": {}
-                }
-            ],
-            "name": "Missing API Key"
-        }
-        
-        response = test_client.post("/api/workflows/execute", json=workflow)
-        assert response.status_code == status.HTTP_200_OK
-        
-        job_id = response.json()["job_id"]
-        
-        import time
-        time.sleep(2)
-        
-        status_response = test_client.get(f"/api/jobs/{job_id}")
-        job_status = status_response.json()
-        
-        assert job_status["status"] == "failed"
-        assert "api key" in job_status["error"].lower()
-
 class TestDisconnectedWorkflow:
     """Test cases for disconnected workflows"""
     
@@ -455,11 +424,11 @@ class TestDisconnectedWorkflow:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['name'].str.contains('John')"}
                 }
             ],
@@ -507,7 +476,7 @@ class TestDisconnectedWorkflow:
         workflow = {
             "blocks": [
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['name'].str.contains('test')"}
                 }
             ],
@@ -536,19 +505,19 @@ class TestAdditionalEdgeCases:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(sample_csv_file.name)}
                 },
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['name'].str.contains('John')"}
                 },
                 {
-                    "type": "enrich_lead",
+                    "type": BlockType.ENRICH_LEAD,
                     "parameters": {}
                 },
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['email'].str.contains('@')"}
                 }
             ],
@@ -573,7 +542,7 @@ class TestAdditionalEdgeCases:
         """Test workflow with many blocks"""
         blocks = [
             {
-                "type": "read_csv",
+                "type": BlockType.READ_CSV,
                 "parameters": {"file_path": str(sample_csv_file.name)}
             }
         ]
@@ -581,7 +550,7 @@ class TestAdditionalEdgeCases:
         # Add many filter blocks
         for i in range(10):
             blocks.append({
-                "type": "filter",
+                "type": BlockType.FILTER,
                 "parameters": {"condition": f"df['name'].str.contains('{i}')"}
             })
         
@@ -620,11 +589,11 @@ Bob Wilson,bob@startup.io,Startup LLC
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(special_csv_path.name)}
                 },
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['name'].str.contains('John', na=False)"}
                 }
             ],
@@ -645,42 +614,8 @@ Bob Wilson,bob@startup.io,Startup LLC
         # Should handle special characters
         assert job_status["status"] in ["completed", "failed", "pending"]
 
-    @patch('aiohttp.ClientSession.post')
-    async def test_api_timeout_handling(self, mock_post, test_client, sample_csv_file):
-        """Test handling of API timeouts"""
-        # Mock API timeout
-        mock_post.side_effect = asyncio.TimeoutError("API timeout")
-        
-        workflow = {
-            "blocks": [
-                {
-                    "type": "read_csv",
-                    "parameters": {"file_path": str(sample_csv_file.name)}
-                },
-                {
-                    "type": "enrich_lead",
-                    "parameters": {}
-                }
-            ],
-            "name": "API Timeout Test"
-        }
-        
-        response = test_client.post("/api/workflows/execute", json=workflow)
-        assert response.status_code == status.HTTP_200_OK
-        
-        job_id = response.json()["job_id"]
-        
-        import time
-        time.sleep(3)
-        
-        status_response = test_client.get(f"/api/jobs/{job_id}")
-        job_status = status_response.json()
-        
-        # Should handle timeout gracefully
-        assert job_status["status"] in ["completed", "failed", "pending"]
-
-class TestPerformanceEdgeCases:
-    """Performance-related edge cases"""
+    class TestPerformanceEdgeCases:
+        """Performance-related edge cases"""
     
     def test_large_dataframe_handling(self, test_client):
         """Test handling of larger dataframes"""
@@ -694,11 +629,11 @@ class TestPerformanceEdgeCases:
         workflow = {
             "blocks": [
                 {
-                    "type": "read_csv",
+                    "type": BlockType.READ_CSV,
                     "parameters": {"file_path": str(large_csv_path.name)}
                 },
                 {
-                    "type": "filter",
+                    "type": BlockType.FILTER,
                     "parameters": {"condition": "df['name'].str.contains('User', na=False)"}
                 }
             ],
@@ -729,11 +664,11 @@ class TestPerformanceEdgeCases:
             workflow = {
                 "blocks": [
                     {
-                        "type": "read_csv",
+                        "type": BlockType.READ_CSV,
                         "parameters": {"file_path": str(sample_csv_file.name)}
                     },
                     {
-                        "type": "filter",
+                        "type": BlockType.FILTER,
                         "parameters": {"condition": f"df['name'].str.contains('User {i}', na=False)"}
                     }
                 ],

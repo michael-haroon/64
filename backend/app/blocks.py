@@ -1,17 +1,35 @@
-from abc import ABC, abstractmethod
-from typing import Dict, Any, Optional
-import pandas as pd
-import aiohttp
-import asyncio
 import os
-from enum import Enum
+import pandas as pd
+import json
+import asyncio
 import logging
-import time
-import random
-from app.performance_monitor import perf_monitor
+from typing import Dict, Any, Optional
+from abc import ABC, abstractmethod
+from enum import Enum
+import aiohttp
 
-logger = logging.getLogger('uvicorn.error')
-logger.setLevel(logging.DEBUG)
+from .performance_monitor import perf_monitor
+
+logger = logging.getLogger(__name__)
+
+import os
+
+def get_data_path(file_path: str) -> str:
+    """Resolve file path for data files in Docker and local testing."""
+
+    # 1. Docker mode: /app/data must exist in the container
+    docker_data_dir = "/app/data"
+    if os.path.exists(docker_data_dir):
+        return os.path.join(docker_data_dir, file_path)
+
+    # 2. Local mode: backend/app/ → backend/ → sixtyfour/ → data/
+    # __file__ is backend/app/blocks.py
+    app_dir = os.path.dirname(os.path.abspath(__file__))          # backend/app
+    backend_dir = os.path.abspath(os.path.join(app_dir, ".."))    # backend
+    project_root = os.path.abspath(os.path.join(backend_dir, ".."))  # project-root
+    local_data_dir = os.path.join(project_root, "data")
+
+    return os.path.join(local_data_dir, file_path)
 
 class BlockType(str, Enum):
     READ_CSV = "read_csv"
@@ -43,16 +61,24 @@ class ReadCSVBlock(Block):
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         logger.info("Reading file path...")
         file_path = self.parameters.get("file_path")
-        container_path = os.path.join("/app/data", file_path)
-        if not container_path:
+        
+        if not file_path:
             raise ValueError("file_path parameter is required for Read CSV block")
         
-        if not os.path.exists(container_path):
-            raise FileNotFoundError(f"CSV file not found.\n Container path: {container_path}\n Host path: {file_path}")
-        logger.info(f"Read file!\n Container path: {container_path}\n Host path: {file_path}")
+        # Resolve path (works both in Docker and local testing)
+        resolved_path = get_data_path(file_path)
+        
+        # Check if file exists
+        if not os.path.exists(resolved_path):
+            raise FileNotFoundError(f"CSV file not found.\n Resolved path: {resolved_path}\n Original path: {file_path}")
+
+        # Check if file is csv
+        if not resolved_path.endswith('.csv'):
+            raise ValueError("File must have .csv extension")
         
         # Read CSV and convert all values to strings
-        df = pd.read_csv(container_path)
+        df = pd.read_csv(resolved_path)
+        logger.info(f"Read file!\n Resolved path: {resolved_path}\n Original path: {file_path}")
         return df.astype(str)
 
 class EnrichLeadBlock(Block):
@@ -66,38 +92,18 @@ class EnrichLeadBlock(Block):
         self.struct = self.parameters.get("struct", {})
     
     def _build_lead_info(self, row: pd.Series) -> Dict[str, Any]:
-        """Build lead_info object from dataframe row"""
-        lead_info = {}
-        
-        # Convert column names to lowercase for case-insensitive matching
-        columns_lower = {col.lower(): col for col in row.index}
-        
-        # Map common column names to lead_info fields
-        #TODO: why hardcode? Can we use user given columns
-        if "name" in columns_lower and pd.notna(row[columns_lower["name"]]):
-            lead_info["name"] = str(row[columns_lower["name"]])
-        if "first_name" in columns_lower and pd.notna(row[columns_lower["first_name"]]):
-            lead_info["first_name"] = str(row[columns_lower["first_name"]])
-        if "last_name" in columns_lower and pd.notna(row[columns_lower["last_name"]]):
-            lead_info["last_name"] = str(row[columns_lower["last_name"]])
-        if "company" in columns_lower and pd.notna(row[columns_lower["company"]]):
-            lead_info["company"] = str(row[columns_lower["company"]])
-        if "email" in columns_lower and pd.notna(row[columns_lower["email"]]):
-            lead_info["email"] = str(row[columns_lower["email"]])
-        if "linkedin" in columns_lower and pd.notna(row[columns_lower["linkedin"]]):
-            lead_info["linkedin"] = str(row[columns_lower["linkedin"]])
-        elif "linkedin_url" in columns_lower and pd.notna(row[columns_lower["linkedin_url"]]):
-            lead_info["linkedin"] = str(row[columns_lower["linkedin_url"]])
-        if "title" in columns_lower and pd.notna(row[columns_lower["title"]]):
-            lead_info["title"] = str(row[columns_lower["title"]])
-        if "company_location" in columns_lower and pd.notna(row[columns_lower["company_location"]]):
-            lead_info["location"] = str(row[columns_lower["company_location"]])
-        elif "location" in columns_lower and pd.notna(row[columns_lower["location"]]):
-            lead_info["location"] = str(row[columns_lower["location"]])
-        if "phone" in columns_lower and pd.notna(row[columns_lower["phone"]]):
-            lead_info["phone"] = str(row[columns_lower["phone"]])
-        
-        return lead_info
+        """
+        Build lead_info from a dataframe row.
+        Passes through all user-provided columns exactly as-is.
+        Drops empty/NaN values.
+        """
+        lead = {}
+
+        for col, val in row.items():
+            if pd.notna(val):
+                lead[col] = val  # keep original column name + type
+
+        return lead
     
     def _build_struct(self) -> Dict[str, Any]:
         """Build struct object for API request"""
@@ -352,37 +358,19 @@ class FindEmailBlock(Block):
         self.mode = self.parameters.get("mode", "PROFESSIONAL")  # PROFESSIONAL or PERSONAL
     
     def _build_lead(self, row: pd.Series) -> Dict[str, Any]:
-        """Build lead object from dataframe row"""
-        # TODO: a more robust lead will iterate over all columns and use that to build the lead
+        """
+        Build lead_info from a dataframe row.
+        Passes through all user-provided columns exactly as-is.
+        Drops empty/NaN values.
+        """
         lead = {}
-        
-        # Convert column names to lowercase for case-insensitive matching
-        columns_lower = {col.lower(): col for col in row.index}
-        
-        # Handle name field - can be full name or split
-        if "name" in columns_lower and pd.notna(row[columns_lower["name"]]):
-            lead["name"] = str(row[columns_lower["name"]])
-        elif "first_name" in columns_lower or "last_name" in columns_lower:
-            name_parts = []
-            if "first_name" in columns_lower and pd.notna(row[columns_lower["first_name"]]):
-                name_parts.append(str(row[columns_lower["first_name"]]))
-            if "last_name" in columns_lower and pd.notna(row[columns_lower["last_name"]]):
-                name_parts.append(str(row[columns_lower["last_name"]]))
-            if name_parts:
-                lead["name"] = " ".join(name_parts)
-        
-        if "company" in columns_lower and pd.notna(row[columns_lower["company"]]):
-            lead["company"] = str(row[columns_lower["company"]])
-        if "title" in columns_lower and pd.notna(row[columns_lower["title"]]):
-            lead["title"] = str(row[columns_lower["title"]])
-        if "phone" in columns_lower and pd.notna(row[columns_lower["phone"]]):
-            lead["phone"] = str(row[columns_lower["phone"]])
-        if "linkedin" in columns_lower and pd.notna(row[columns_lower["linkedin"]]):
-            lead["linkedin"] = str(row[columns_lower["linkedin"]])
-        elif "linkedin_url" in columns_lower and pd.notna(row[columns_lower["linkedin_url"]]):
-            lead["linkedin"] = str(row[columns_lower["linkedin_url"]])
-        
+
+        for col, val in row.items():
+            if pd.notna(val):
+                lead[col] = val  # keep original column name + type
+
         return lead
+
     
     async def find_email_for_lead(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
         """Find email for a single lead with retry logic"""
@@ -517,11 +505,12 @@ class FilterBlock(Block):
         
         condition = self.parameters.get("condition")
         if not condition:
-            raise ValueError("condition parameter is required for Filter block")
+            logger.info("No condition provided. Skipping filter.")
+            return df
                 
         try:
             logger.info(f'Filtering dataframe with condition {condition}')
-            # Create a safe evaluation environment
+            # TODO: Create a safe evaluation environment
             filtered_mask = eval(condition)
             
             if isinstance(filtered_mask, pd.Series) and filtered_mask.dtype == bool:
@@ -553,17 +542,18 @@ class SaveCSVBlock(Block):
         
         file_path = self.parameters.get("file_path")
         if not file_path:
-            raise ValueError("file_path parameter is required for Save CSV block")
-        
-        container_path = os.path.join("/app/data", file_path)
+            logger.info("No save path provided. Saving to OUTPUT.csv in data directory.")
+            resolved_path = get_data_path("OUTPUT.csv")
+        else:
+            resolved_path = get_data_path(file_path)
 
-        logger.info(f'Saving dataframe. Container path: {container_path}\n Host path: {file_path}')
+        logger.info(f"Saving dataframe. Resolved path: {resolved_path}\n Original path: {file_path}")
 
         # Ensure output directory exists
-        os.makedirs(os.path.dirname(container_path) if os.path.dirname(container_path) else ".", exist_ok=True)
+        os.makedirs(os.path.dirname(resolved_path) if os.path.dirname(resolved_path) else ".", exist_ok=True)
         
         # Save to CSV
-        df.to_csv(container_path, index=False)
+        df.to_csv(resolved_path, index=False)
         
         # Return the dataframe unchanged (for chaining) - ensure all values are strings
         logger.info('Saved!')

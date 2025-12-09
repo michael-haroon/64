@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 import time
 
 from app.workflow_engine import WorkflowEngine, WorkflowJob
-from app.blocks import BlockType
+from app.blocks import Block, BlockType
 from app.celery_tasks import execute_workflow_task
 from app.database import init_db, get_db
 from app.models import Job, JobStep
@@ -105,7 +105,7 @@ async def get_blocks():
     return {
         "blocks": [
             {
-                "type": "read_csv",
+                "type": BlockType.READ_CSV,
                 "name": "Read CSV",
                 "description": "Load a CSV file into the workflow",
                 "parameters": {
@@ -113,7 +113,7 @@ async def get_blocks():
                 }
             },
             {
-                "type": "enrich_lead",
+                "type": BlockType.ENRICH_LEAD,
                 "name": "Enrich Lead",
                 "description": "Enrich lead data using Sixtyfour API",
                 "parameters": {
@@ -122,7 +122,7 @@ async def get_blocks():
                 }
             },
             {
-                "type": "find_email",
+                "type": BlockType.FIND_EMAIL,
                 "name": "Find Email",
                 "description": "Find email addresses using Sixtyfour API",
                 "parameters": {
@@ -130,7 +130,7 @@ async def get_blocks():
                 }
             },
             {
-                "type": "filter",
+                "type": BlockType.FIND_EMAIL,
                 "name": "Filter",
                 "description": "Filter rows based on conditions",
                 "parameters": {
@@ -138,7 +138,7 @@ async def get_blocks():
                 }
             },
             {
-                "type": "save_csv",
+                "type": BlockType.SAVE_CSV,
                 "name": "Save CSV",
                 "description": "Save the dataframe to a CSV file",
                 "parameters": {

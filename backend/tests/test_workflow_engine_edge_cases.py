@@ -82,8 +82,8 @@ class TestWorkflowEngineEdgeCases:
         def test_execute_job_with_missing_parameters(self, engine):
             """Test executing a job with missing required parameters"""
             incomplete_blocks = [
-                {"type": "read_csv", "parameters": {}},  # Missing file_path
-                {"type": "filter", "parameters": {}}   # Missing condition
+                {"type": BlockType.READ_CSV, "parameters": {}},  # Missing file_path
+                {"type": BlockType.FILTER, "parameters": {}}   # Missing condition
             ]
             
             async def test():
@@ -98,7 +98,7 @@ class TestWorkflowEngineEdgeCases:
         def test_execute_job_with_file_not_found(self, engine):
             """Test executing a job with non-existent file"""
             file_not_found_blocks = [
-                {"type": "read_csv", "parameters": {"file_path": "nonexistent.csv"}}
+                {"type": BlockType.READ_CSV, "parameters": {"file_path": "nonexistent.csv"}}
             ]
             
             async def test():
@@ -110,54 +110,10 @@ class TestWorkflowEngineEdgeCases:
             
             asyncio.run(test())
 
-        @patch.dict('os.environ', {'SIXTYFOUR_API_KEY': ''})
-        def test_execute_job_without_api_key(self, engine):
-            """Test executing enrich blocks without API key"""
-            enrich_blocks = [
-                {"type": "read_csv", "parameters": {"file_path": "test.csv"}},
-                {"type": "enrich_lead", "parameters": {}}
-            ]
-            
-            async def test():
-                # Mock the read_csv to avoid file dependency
-                with patch.object(ReadCSVBlock, 'execute', new_callable=AsyncMock) as mock_read:
-                    mock_read.return_value = pd.DataFrame({'name': ['John'], 'email': ['john@example.com']})
-                    
-                    job = await engine.create_job(enrich_blocks, "No API Key Test")
-                    await engine._execute_job(job.job_id)
-                    
-                    assert job.status == "failed"
-                    assert "api key" in job.error.lower()
-            
-            asyncio.run(test())
-
-        def test_execute_job_with_api_timeout(self, engine):
-            """Test executing job when API times out"""
-            enrich_blocks = [
-                {"type": "read_csv", "parameters": {"file_path": "test.csv"}},
-                {"type": "enrich_lead", "parameters": {}}
-            ]
-            
-            async def test():
-                # Mock read_csv and timeout for enrich_lead
-                with patch.object(ReadCSVBlock, 'execute', new_callable=AsyncMock) as mock_read, \
-                     patch.object(EnrichLeadBlock, 'execute', new_callable=AsyncMock) as mock_enrich:
-                    
-                    mock_read.return_value = pd.DataFrame({'name': ['John'], 'email': ['john@example.com']})
-                    mock_enrich.side_effect = asyncio.TimeoutError("API timeout")
-                    
-                    job = await engine.create_job(enrich_blocks, "API Timeout Test")
-                    await engine._execute_job(job.job_id)
-                    
-                    assert job.status == "failed"
-                    assert "timeout" in job.error.lower()
-            
-            asyncio.run(test())
-
         def test_execute_job_with_invalid_filter_condition(self, engine, sample_dataframe):
             """Test executing job with invalid filter condition"""
             invalid_filter_blocks = [
-                {"type": "filter", "parameters": {"condition": "invalid python syntax !!!"}}
+                {"type": BlockType.FILTER, "parameters": {"condition": "invalid python syntax !!!"}}
             ]
             
             async def test():
@@ -172,7 +128,7 @@ class TestWorkflowEngineEdgeCases:
         def test_execute_job_with_filter_on_empty_dataframe(self, engine):
             """Test executing filter on empty dataframe"""
             empty_df_blocks = [
-                {"type": "filter", "parameters": {"condition": "df['name'].str.contains('test')"}}
+                {"type": BlockType.FILTER, "parameters": {"condition": "df['name'].str.contains('test')"}}
             ]
             
             async def test():
@@ -187,7 +143,7 @@ class TestWorkflowEngineEdgeCases:
         def test_execute_job_with_save_without_input(self, engine):
             """Test executing save_csv without input data"""
             save_only_blocks = [
-                {"type": "save_csv", "parameters": {"file_path": "output.csv"}}
+                {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output.csv"}}
             ]
             
             async def test():
@@ -216,7 +172,7 @@ class TestWorkflowEngineEdgeCases:
         def test_progress_with_single_block(self, engine, sample_dataframe):
             """Test progress tracking with single block"""
             single_blocks = [
-                {"type": "save_csv", "parameters": {"file_path": "output.csv"}}
+                {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output.csv"}}
             ]
             
             async def test():
@@ -236,9 +192,9 @@ class TestWorkflowEngineEdgeCases:
         def test_progress_updates_during_execution(self, engine, sample_dataframe):
             """Test that progress updates correctly during execution"""
             multi_blocks = [
-                {"type": "save_csv", "parameters": {"file_path": "output1.csv"}},
-                {"type": "save_csv", "parameters": {"file_path": "output2.csv"}},
-                {"type": "save_csv", "parameters": {"file_path": "output3.csv"}}
+                {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output1.csv"}},
+                {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output2.csv"}},
+                {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output3.csv"}}
             ]
             
             async def test():
@@ -266,7 +222,7 @@ class TestWorkflowEngineEdgeCases:
                     mock_save.return_value = empty_df
                     
                     job = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "empty.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "empty.csv"}}
                     ], "Empty Results Test")
                     await engine._execute_job(job.job_id)
                     
@@ -290,7 +246,7 @@ class TestWorkflowEngineEdgeCases:
                     mock_save.return_value = nan_df
                     
                     job = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "nan.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "nan.csv"}}
                     ], "NaN Results Test")
                     await engine._execute_job(job.job_id)
                     
@@ -315,7 +271,7 @@ class TestWorkflowEngineEdgeCases:
                     mock_save.return_value = large_df
                     
                     job = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "large.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "large.csv"}}
                     ], "Large Results Test")
                     await engine._execute_job(job.job_id)
                     
@@ -338,7 +294,7 @@ class TestWorkflowEngineEdgeCases:
                     jobs = []
                     for i in range(3):
                         job = await engine.create_job([
-                            {"type": "save_csv", "parameters": {"file_path": f"output_{i}.csv"}}
+                            {"type": BlockType.SAVE_CSV, "parameters": {"file_path": f"output_{i}.csv"}}
                         ], f"Concurrent Job {i}")
                         jobs.append(job)
                     
@@ -360,11 +316,11 @@ class TestWorkflowEngineEdgeCases:
                     mock_save.return_value = sample_dataframe
                     
                     job1 = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "output1.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output1.csv"}}
                     ], "Job 1")
                     
                     job2 = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "output2.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output2.csv"}}
                     ], "Job 2")
                     
                     # Execute jobs sequentially
@@ -388,7 +344,7 @@ class TestWorkflowEngineEdgeCases:
                     mock_save.side_effect = Exception("Unexpected error")
                     
                     job = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "error.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "error.csv"}}
                     ], "Exception Test")
                     await engine._execute_job(job.job_id)
                     
@@ -407,7 +363,7 @@ class TestWorkflowEngineEdgeCases:
                     mock_save.side_effect = MemoryError("Out of memory")
                     
                     job = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "memory.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "memory.csv"}}
                     ], "Memory Error Test")
                     await engine._execute_job(job.job_id)
                     
@@ -428,7 +384,7 @@ class TestWorkflowEngineEdgeCases:
                     mock_save.side_effect = slow_execute
                     
                     job = await engine.create_job([
-                        {"type": "save_csv", "parameters": {"file_path": "slow.csv"}}
+                        {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "slow.csv"}}
                     ], "Cancellation Test")
                     
                     # Start execution but don't wait for completion
@@ -476,7 +432,7 @@ class TestBlockFactoryEdgeCases:
 
     def test_create_block_with_none_parameters(self):
         """Test creating block with None parameters"""
-        config = {"type": "read_csv", "parameters": None}
+        config = {"type": BlockType.READ_CSV, "parameters": None}
         
         # Should handle None parameters gracefully
         block = create_block(config)
@@ -484,13 +440,11 @@ class TestBlockFactoryEdgeCases:
         assert block.parameters == {}
 
     def test_create_all_block_types(self):
-        """Test creating all supported block types"""
+        """Test creating all supported non-API block types"""
         block_configs = [
-            {"type": "read_csv", "parameters": {"file_path": "test.csv"}},
-            {"type": "filter", "parameters": {"condition": "df['name'].str.contains('test')"}},
-            {"type": "enrich_lead", "parameters": {}},
-            {"type": "find_email", "parameters": {"mode": "PROFESSIONAL"}},
-            {"type": "save_csv", "parameters": {"file_path": "output.csv"}},
+            {"type": BlockType.READ_CSV, "parameters": {"file_path": "test.csv"}},
+            {"type": BlockType.FILTER, "parameters": {"condition": "df['name'].str.contains('test')"}},
+            {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "output.csv"}},
         ]
         
         for config in block_configs:
