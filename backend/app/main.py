@@ -6,26 +6,31 @@ from typing import List, Optional, Dict, Any
 import os
 import uuid
 from dotenv import load_dotenv
+import time
 
 from app.workflow_engine import WorkflowEngine, WorkflowJob
 from app.blocks import BlockType
 from app.celery_tasks import execute_workflow_task
 from app.database import init_db, get_db
 from app.models import Job, JobStep
+from app.performance_monitor import perf_monitor
 from sqlalchemy.orm import Session
 
 load_dotenv()
 
 app = FastAPI(title="Sixtyfour Workflow Engine")
 
-# CORS middleware for frontend
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# NOTE: This is no longer needed because of our routing structure!
+# React component (browser) -> client proxy/SDK (lib/api.ts) -> Next.js server (app/api.../route.ts) -> FastAPI server (backend)
+##############################################################################################################################################
+# # CORS middleware for frontend
+# app.add_middleware(
+#     CORSMiddleware,
+#     allow_origins=["http://localhost:3000", "http://localhost:5173"],
+#     allow_credentials=True,
+#     allow_methods=["*"],
+#     allow_headers=["*"],
+# )
 
 # Initialize workflow engine
 engine = WorkflowEngine()
@@ -85,6 +90,14 @@ class JobResponse(BaseModel):
 @app.get("/")
 async def root():
     return {"message": "Sixtyfour Workflow Engine API"}
+
+@app.get("/api/performance-stats")
+async def get_performance_stats():
+    """Get performance statistics to compare code vs API performance"""
+    return {
+        "performance_stats": perf_monitor.get_stats(),
+        "timestamp": time.time()
+    }
 
 @app.get("/api/blocks")
 async def get_blocks():

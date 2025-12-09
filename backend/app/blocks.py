@@ -6,6 +6,9 @@ import asyncio
 import os
 from enum import Enum
 import logging
+import time
+import random
+from app.performance_monitor import perf_monitor
 
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
@@ -36,6 +39,7 @@ class ReadCSVBlock(Block):
     def __init__(self, parameters: Dict[str, Any]):
         super().__init__(BlockType.READ_CSV, parameters)
     
+    @perf_monitor.time_async_function("read_csv")
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         logger.info("Reading file path...")
         file_path = self.parameters.get("file_path")
@@ -69,6 +73,7 @@ class EnrichLeadBlock(Block):
         columns_lower = {col.lower(): col for col in row.index}
         
         # Map common column names to lead_info fields
+        #TODO: why hardcode? Can we use user given columns
         if "name" in columns_lower and pd.notna(row[columns_lower["name"]]):
             lead_info["name"] = str(row[columns_lower["name"]])
         if "first_name" in columns_lower and pd.notna(row[columns_lower["first_name"]]):
@@ -115,8 +120,9 @@ class EnrichLeadBlock(Block):
             "industry": "Industry the person operates in"
         }
     
+    @perf_monitor.time_async_function("enrich_single_lead")
     async def enrich_single_lead(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
-        """Enrich a single lead"""
+        """Enrich a single lead with retry logic"""
         url = f"{self.api_base_url}/enrich-lead"
         headers = {
             "x-api-key": self.api_key,
@@ -127,8 +133,7 @@ class EnrichLeadBlock(Block):
         lead_info = self._build_lead_info(row)
         struct = self._build_struct()
         
-        logger.info(f"Enriching lead for {lead_info['name']}...")
-
+        logger.info(f"Enriching lead for {lead_info.get('name', 'unknown')}...")
 
         payload = {
             "lead_info": lead_info,
@@ -137,25 +142,62 @@ class EnrichLeadBlock(Block):
         
         # Add research_plan if provided
         if "research_plan" in self.parameters:
-            payload["research_plan"] = self.parameters["research_plan"] # TODO: what is a research plan in the 64 api?
+            payload["research_plan"] = self.parameters["research_plan"]
         
-        try:
-            # Set timeout to 15 minutes as per API documentation
-            timeout = aiohttp.ClientTimeout(total=900)  # 15 minutes
-            async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    logger.info(f"Gathered enriched data for {lead_info['name']}!")
-                    logger.info(f'Datatype: {type(data)}')
-                    return data
+        # Retry configuration
+        max_retries = 3
+        base_delay = 1.0  # 1 second base delay
+        max_delay = 60.0  # 60 seconds max delay
+        
+        api_start_time = time.perf_counter()
+        
+        for attempt in range(max_retries + 1):
+            try:
+                # Set timeout to 15 minutes as per API documentation
+                timeout = aiohttp.ClientTimeout(total=900)  # 15 minutes
+                async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
+                    if response.status == 200:
+                        data = await response.json()
+                        api_end_time = time.perf_counter()
+                        api_duration = (api_end_time - api_start_time) * 1000
+                        logger.info(f"API call completed in {api_duration:.2f}ms")
+                        logger.info(f"Gathered enriched data for {lead_info.get('name', 'unknown')}!")
+                        logger.info(f'Datatype: {type(data)}')
+                        return data
+                    elif response.status in [429, 502, 503, 504]:  # Retryable status codes
+                        error_text = await response.text()
+                        if attempt < max_retries:
+                            delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                            logger.warning(f"API error {response.status}, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {error_text}")
+                            await asyncio.sleep(delay)
+                            continue
+                        else:
+                            return {"error": f"API error after {max_retries + 1} attempts: {response.status} - {error_text}"}
+                    else:
+                        error_text = await response.text()
+                        return {"error": f"API error: {response.status} - {error_text}"}
+            except asyncio.TimeoutError:
+                if attempt < max_retries:
+                    delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                    logger.warning(f"Request timeout, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1})")
+                    await asyncio.sleep(delay)
+                    continue
                 else:
-                    error_text = await response.text()
-                    return {"error": f"API error: {response.status} - {error_text}"}
-        except asyncio.TimeoutError:
-            return {"error": "Request timeout - enrich-lead endpoint can take up to 15 minutes"}
-        except Exception as e:
-            return {"error": str(e)}
+                    return {"error": f"Request timeout after {max_retries + 1} attempts - enrich-lead endpoint can take up to 15 minutes"}
+            except aiohttp.ClientError as e:
+                if attempt < max_retries:
+                    delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                    logger.warning(f"Client error, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {str(e)}")
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    return {"error": f"Client error after {max_retries + 1} attempts: {str(e)}"}
+            except Exception as e:
+                return {"error": str(e)}
+        
+        return {"error": "Unexpected error in retry logic"}
     
+    @perf_monitor.time_async_function("enrich_lead")
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         if df is None or df.empty:
             raise ValueError("Dataframe is required for Enrich Lead block")
@@ -343,7 +385,7 @@ class FindEmailBlock(Block):
         return lead
     
     async def find_email_for_lead(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
-        """Find email for a single lead"""
+        """Find email for a single lead with retry logic"""
         url = f"{self.api_base_url}/find-email" 
         headers = {
             "x-api-key": self.api_key,
@@ -354,24 +396,54 @@ class FindEmailBlock(Block):
         lead = self._build_lead(row)
 
         # NOTE: the backend assumes the csv has the column 'name'!
-        logger.info(f"Finding email for {lead['name']}...")
+        logger.info(f"Finding email for {lead.get('name', 'unknown')}...")
 
         payload = {
             "lead": lead,
             "mode": self.mode
         }
         
-        try:
-            async with session.post(url, json=payload, headers=headers) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    logger.info(f"Found email for {lead['name']}!")
-                    return data
+        # Retry configuration
+        max_retries = 3
+        base_delay = 1.0  # 1 second base delay
+        max_delay = 60.0  # 60 seconds max delay
+        
+        api_start_time = time.perf_counter()
+        
+        for attempt in range(max_retries + 1):
+            try:
+                async with session.post(url, json=payload, headers=headers) as response:
+                    if response.status == 200:
+                        data = await response.json()
+                        api_end_time = time.perf_counter()
+                        api_duration = (api_end_time - api_start_time) * 1000
+                        logger.info(f"API call completed in {api_duration:.2f}ms")
+                        logger.info(f"Found email for {lead.get('name', 'unknown')}!")
+                        return data
+                    elif response.status in [429, 502, 503, 504]:  # Retryable status codes
+                        error_text = await response.text()
+                        if attempt < max_retries:
+                            delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                            logger.warning(f"API error {response.status}, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {error_text}")
+                            await asyncio.sleep(delay)
+                            continue
+                        else:
+                            return {"error": f"API error after {max_retries + 1} attempts: {response.status} - {error_text}"}
+                    else:
+                        error_text = await response.text()
+                        return {"error": f"API error: {response.status} - {error_text}"}
+            except aiohttp.ClientError as e:
+                if attempt < max_retries:
+                    delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                    logger.warning(f"Client error, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {str(e)}")
+                    await asyncio.sleep(delay)
+                    continue
                 else:
-                    error_text = await response.text()
-                    return {"error": f"API error: {response.status} - {error_text}"}
-        except Exception as e:
-            return {"error": str(e)}
+                    return {"error": f"Client error after {max_retries + 1} attempts: {str(e)}"}
+            except Exception as e:
+                return {"error": str(e)}
+        
+        return {"error": "Unexpected error in retry logic"}
     
     def _extract_email_from_result(self, result: Dict[str, Any]) -> Optional[str]:
         """Extract the first valid email from API response"""

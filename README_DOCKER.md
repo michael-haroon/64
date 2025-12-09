@@ -136,3 +136,13 @@ To add PostgreSQL for persistent storage:
                    │  Workers    │
                    └─────────────┘
 ```
+
+
+# NOTE
+Docker can't run the test dependencies for some reasons, so first run
+```bash
+npm uninstall @testing-library/react @testing-library/dom @testing-library/jest-dom @testing-library/user-event
+rm -rf node_modules package-lock.json
+npm install
+
+```

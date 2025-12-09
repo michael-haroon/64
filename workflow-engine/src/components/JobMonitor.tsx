@@ -282,17 +282,6 @@ export default function JobMonitor() {
                     })()}
                   </div>
                 </div>
-                {(selectedJob.completed_at || selectedJob.failed_at) && (
-                  <div>
-                    <div className="text-sm text-gray-600">Total Duration</div>
-                    <div className="text-sm font-medium text-gray-900">
-                      {(() => {
-                        const total = getElapsedTime(selectedJob.started_at, selectedJob.completed_at || selectedJob.failed_at)
-                        return total !== null ? formatDuration(total) : 'N/A'
-                      })()}
-                    </div>
-                  </div>
-                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4 mb-4">
