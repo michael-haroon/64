@@ -1,5 +1,37 @@
 import '@testing-library/jest-dom'
 
+
+// Mock React JSX runtime
+jest.mock('react/jsx-runtime', () => ({
+  ...jest.requireActual('react/jsx-runtime'),
+  jsx: jest.fn(),
+  jsxs: jest.fn(),
+  Fragment: 'Fragment',
+}))
+
+// Mock ReactFlow before any tests run
+jest.mock('reactflow', () => {
+  const React = require('react')
+  return {
+    ReactFlow: ({ children }) => React.createElement('div', { 'data-testid': 'react-flow' }, children),
+    Background: () => React.createElement('div', { 'data-testid': 'background' }),
+    Controls: () => React.createElement('div', { 'data-testid': 'controls' }),
+    MiniMap: () => React.createElement('div', { 'data-testid': 'minimap' }),
+    useNodesState: (initialNodes = []) => {
+      const [nodes, setNodes] = React.useState(initialNodes)
+      const onNodesChange = jest.fn()
+      return [nodes, setNodes, onNodesChange]
+    },
+    useEdgesState: (initialEdges = []) => {
+      const [edges, setEdges] = React.useState(initialEdges)
+      const onEdgesChange = jest.fn()
+      return [edges, setEdges, onEdgesChange]
+    },
+    addEdge: jest.fn(),
+    MarkerType: { ArrowClosed: 'arrowclosed' }
+  }
+})
+
 // Mock IntersectionObserver
 global.IntersectionObserver = class IntersectionObserver {
   constructor() {}
@@ -46,3 +78,12 @@ global.console = {
   warn: jest.fn(),
   error: jest.fn(),
 }
+
+// Mock alert
+global.alert = jest.fn()
+
+// Mock requestAnimationFrame
+global.requestAnimationFrame = cb => setTimeout(cb, 0)
+
+// Mock cancelAnimationFrame
+global.cancelAnimationFrame = jest.fn()

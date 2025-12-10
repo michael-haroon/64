@@ -1,68 +1,23 @@
-import React from 'react'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 import WorkflowBuilder from '../components/WorkflowBuilder'
 import { api, BlockConfig } from '../lib/api'
-import { Node, Edge } from 'reactflow'
 
 // Mock the API
 jest.mock('../lib/api')
 const mockApi = api as jest.Mocked<typeof api>
 
-// Mock ReactFlow
+// Mock ReactFlow with simple implementation
 jest.mock('reactflow', () => ({
-  ...jest.requireActual('reactflow'),
-  ReactFlow: ({ children, onNodesChange, onEdgesChange, onConnect, onNodeClick, onInit }: any) => (
-    <div data-testid="react-flow">
-      {children}
-      <div 
-        data-testid="react-flow-canvas"
-        onClick={() => onNodeClick && onNodeClick({}, { id: 'test-node', data: { type: 'read_csv' } })}
-      />
-    </div>
-  ),
-  Background: () => <div data-testid="background" />,
-  Controls: () => <div data-testid="controls" />,
-  MiniMap: () => <div data-testid="minimap" />,
-  useNodesState: (initialNodes: any) => {
-    const [nodes, setNodes] = React.useState(initialNodes)
-    const onNodesChange = (changes: any) => {
-      setNodes((prevNodes: any) => {
-        const newNodes = [...prevNodes]
-        changes.forEach((change: any) => {
-          if (change.type === 'add') {
-            newNodes.push(change.node)
-          } else if (change.type === 'remove') {
-            return newNodes.filter((n: any) => n.id !== change.id)
-          }
-        })
-        return newNodes
-      })
-    }
-    return [nodes, setNodes, onNodesChange]
-  },
-  useEdgesState: (initialEdges: any) => {
-    const [edges, setEdges] = React.useState(initialEdges)
-    const onEdgesChange = (changes: any) => {
-      setEdges((prevEdges: any) => {
-        const newEdges = [...prevEdges]
-        changes.forEach((change: any) => {
-          if (change.type === 'add') {
-            newEdges.push(change.item)
-          } else if (change.type === 'remove') {
-            return newEdges.filter((e: any) => e.id !== change.id)
-          }
-        })
-        return newEdges
-      })
-    }
-    return [edges, setEdges, onEdgesChange]
-  },
-  addEdge: (edge: any, edges: any) => [...edges, edge],
-  MarkerType: {
-    ArrowClosed: 'arrowclosed'
-  }
+  ReactFlow: ({ children }: any) => ({ children }),
+  Background: () => null,
+  Controls: () => null,
+  MiniMap: () => null,
+  useNodesState: () => [[], jest.fn(), jest.fn()],
+  useEdgesState: () => [[], jest.fn(), jest.fn()],
+  addEdge: jest.fn(),
+  MarkerType: { ArrowClosed: 'arrowclosed' }
 }))
 
 // Mock localStorage
@@ -129,6 +84,57 @@ describe('WorkflowBuilder Edge Cases', () => {
   })
 
   describe('Incompatible Block Connections', () => {
+    test('should prevent read_csv not being first block', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add save_csv block first
+      const saveCsvBlock = screen.getByText('Save CSV')
+      await userEvent.click(saveCsvBlock)
+
+      // Add read_csv block second
+      const readCsvBlock = screen.getByText('Read CSV')
+      await userEvent.click(readCsvBlock)
+
+      // Try to execute - should fail validation
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(window.alert).toHaveBeenCalledWith(
+          expect.stringContaining('must start with a Read CSV block')
+        )
+      })
+    })
+
+    test('should prevent multiple read_csv blocks', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add first read_csv block
+      const readCsvBlock = screen.getByText('Read CSV')
+      await userEvent.click(readCsvBlock)
+
+      // Add second read_csv block
+      await userEvent.click(readCsvBlock)
+
+      // Try to execute - should fail validation
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(window.alert).toHaveBeenCalledWith(
+          expect.stringContaining('can only contain one Read CSV block')
+        )
+      })
+    })
+
     test('should prevent connecting enrich_lead to read_csv', async () => {
       render(<WorkflowBuilder />)
       
@@ -829,6 +835,415 @@ describe('WorkflowBuilder Edge Cases', () => {
       await waitFor(() => {
         expect(mockApi.executeWorkflow).toHaveBeenCalledTimes(2)
       })
+    })
+  })
+
+  describe('Complex Workflow Scenarios', () => {
+    test('should handle complete data processing pipeline', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Build complete pipeline: Read CSV -> Filter -> Enrich Lead -> Find Email -> Save CSV
+      const readCsvBlock = screen.getByText('Read CSV')
+      const filterBlock = screen.getByText('Filter')
+      const enrichLeadBlock = screen.getByText('Enrich Lead')
+      const findEmailBlock = screen.getByText('Find Email')
+      const saveCsvBlock = screen.getByText('Save CSV')
+
+      // Add all blocks
+      await userEvent.click(readCsvBlock)
+      await userEvent.click(filterBlock)
+      await userEvent.click(enrichLeadBlock)
+      await userEvent.click(findEmailBlock)
+      await userEvent.click(saveCsvBlock)
+
+      // Mock successful execution
+      mockApi.executeWorkflow.mockResolvedValue({
+        job_id: 'complex-pipeline-job',
+        status: 'pending',
+        progress: 0.0,
+        total_blocks: 5
+      })
+
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(mockApi.executeWorkflow).toHaveBeenCalledWith({
+          blocks: expect.arrayContaining([
+            expect.objectContaining({ type: 'read_csv' }),
+            expect.objectContaining({ type: 'filter' }),
+            expect.objectContaining({ type: 'enrich_lead' }),
+            expect.objectContaining({ type: 'find_email' }),
+            expect.objectContaining({ type: 'save_csv' })
+          ]),
+          name: 'My Workflow'
+        })
+      })
+    })
+
+    test('should handle workflow with multiple filter blocks', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add Read CSV
+      const readCsvBlock = screen.getByText('Read CSV')
+      await userEvent.click(readCsvBlock)
+
+      // Add multiple filter blocks
+      const filterBlock = screen.getByText('Filter')
+      await userEvent.click(filterBlock)
+      await userEvent.click(filterBlock)
+      await userEvent.click(filterBlock)
+
+      // Mock successful execution
+      mockApi.executeWorkflow.mockResolvedValue({
+        job_id: 'multi-filter-job',
+        status: 'pending',
+        progress: 0.0,
+        total_blocks: 4
+      })
+
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(mockApi.executeWorkflow).toHaveBeenCalledWith({
+          blocks: expect.arrayContaining([
+            expect.objectContaining({ type: 'read_csv' }),
+            expect.objectContaining({ type: 'filter' }),
+            expect.objectContaining({ type: 'filter' }),
+            expect.objectContaining({ type: 'filter' })
+          ]),
+          name: 'My Workflow'
+        })
+      })
+    })
+
+    test('should prevent workflow without save operation when data is processed', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add Read CSV and Enrich Lead but no Save CSV
+      const readCsvBlock = screen.getByText('Read CSV')
+      const enrichLeadBlock = screen.getByText('Enrich Lead')
+      
+      await userEvent.click(readCsvBlock)
+      await userEvent.click(enrichLeadBlock)
+
+      // This should actually work - not all workflows need to save
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(mockApi.executeWorkflow).toHaveBeenCalled()
+      })
+    })
+
+    test('should handle workflow with only data reading and saving', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Simple read -> save workflow
+      const readCsvBlock = screen.getByText('Read CSV')
+      const saveCsvBlock = screen.getByText('Save CSV')
+      
+      await userEvent.click(readCsvBlock)
+      await userEvent.click(saveCsvBlock)
+
+      // Mock successful execution
+      mockApi.executeWorkflow.mockResolvedValue({
+        job_id: 'simple-pipeline-job',
+        status: 'pending',
+        progress: 0.0,
+        total_blocks: 2
+      })
+
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(mockApi.executeWorkflow).toHaveBeenCalledWith({
+          blocks: expect.arrayContaining([
+            expect.objectContaining({ type: 'read_csv' }),
+            expect.objectContaining({ type: 'save_csv' })
+          ]),
+          name: 'My Workflow'
+        })
+      })
+    })
+  })
+
+  describe('Advanced Edge Cases', () => {
+    test('should handle rapid addition and removal of blocks', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      const readCsvBlock = screen.getByText('Read CSV')
+      const filterBlock = screen.getByText('Filter')
+
+      // Rapidly add blocks
+      for (let i = 0; i < 5; i++) {
+        await userEvent.click(readCsvBlock)
+        await userEvent.click(filterBlock)
+      }
+
+      // Should handle gracefully without crashing
+      expect(screen.getByText('Execute Workflow')).toBeInTheDocument()
+    })
+
+    test('should handle workflow name with special characters', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('My Workflow')).toBeInTheDocument()
+      })
+
+      // Test special characters in workflow name
+      const workflowNameInput = screen.getByDisplayValue('My Workflow')
+      await userEvent.clear(workflowNameInput)
+      await userEvent.type(workflowNameInput, 'Test Workflow @#$%^&*()')
+
+      expect(screen.getByDisplayValue('Test Workflow @#$%^&*()')).toBeInTheDocument()
+    })
+
+    test('should handle very long workflow names', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('My Workflow')).toBeInTheDocument()
+      })
+
+      // Test very long workflow name
+      const longName = 'A'.repeat(200)
+      const workflowNameInput = screen.getByDisplayValue('My Workflow')
+      await userEvent.clear(workflowNameInput)
+      await userEvent.type(workflowNameInput, longName)
+
+      expect(screen.getByDisplayValue(longName)).toBeInTheDocument()
+    })
+
+    test('should handle parameter validation for complex objects', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add Enrich Lead block (requires complex struct parameter)
+      const readCsvBlock = screen.getByText('Read CSV')
+      const enrichLeadBlock = screen.getByText('Enrich Lead')
+      
+      await userEvent.click(readCsvBlock)
+      await userEvent.click(enrichLeadBlock)
+
+      // Try to execute without required struct parameter
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(window.alert).toHaveBeenCalledWith(
+          expect.stringContaining('missing required parameter')
+        )
+      })
+    })
+
+    test('should handle workflow execution interruption', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add a simple workflow
+      const readCsvBlock = screen.getByText('Read CSV')
+      await userEvent.click(readCsvBlock)
+
+      // Mock slow execution
+      mockApi.executeWorkflow.mockImplementation(() => 
+        new Promise(resolve => setTimeout(() => resolve({
+          job_id: 'slow-job',
+          status: 'pending',
+          progress: 0.0,
+          total_blocks: 1
+        }), 2000))
+      )
+
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      // Button should be disabled during execution
+      expect(executeButton).toBeDisabled()
+      expect(screen.getByText('Executing...')).toBeInTheDocument()
+    })
+
+    test('should handle block parameter type validation', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Find Email')).toBeInTheDocument()
+      })
+
+      // Add Find Email block
+      const readCsvBlock = screen.getByText('Read CSV')
+      const findEmailBlock = screen.getByText('Find Email')
+      
+      await userEvent.click(readCsvBlock)
+      await userEvent.click(findEmailBlock)
+
+      // Mock successful execution
+      mockApi.executeWorkflow.mockResolvedValue({
+        job_id: 'email-job',
+        status: 'pending',
+        progress: 0.0,
+        total_blocks: 2
+      })
+
+      const executeButton = screen.getByText('Execute Workflow')
+      await userEvent.click(executeButton)
+
+      await waitFor(() => {
+        expect(mockApi.executeWorkflow).toHaveBeenCalledWith({
+          blocks: expect.arrayContaining([
+            expect.objectContaining({ 
+              type: 'find_email',
+              parameters: expect.objectContaining({
+                mode: 'PROFESSIONAL' // Default value should be set
+              })
+            })
+          ]),
+          name: 'My Workflow'
+        })
+      })
+    })
+  })
+
+  describe('Workflow State Management', () => {
+    test('should maintain workflow state during browser refresh simulation', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add blocks to workflow
+      const readCsvBlock = screen.getByText('Read CSV')
+      const filterBlock = screen.getByText('Filter')
+      
+      await userEvent.click(readCsvBlock)
+      await userEvent.click(filterBlock)
+
+      // Change workflow name
+      const workflowNameInput = screen.getByDisplayValue('My Workflow')
+      await userEvent.clear(workflowNameInput)
+      await userEvent.type(workflowNameInput, 'Persistent Workflow')
+
+      // Verify localStorage was called
+      expect(localStorageMock.setItem).toHaveBeenCalledWith(
+        'sixtyfour_workflow',
+        expect.stringContaining('Persistent Workflow')
+      )
+    })
+
+    test('should handle corrupted workflow data recovery', async () => {
+      // Mock corrupted localStorage data
+      localStorageMock.getItem.mockReturnValue('{"invalid": json}')
+
+      render(<WorkflowBuilder />)
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('My Workflow')).toBeInTheDocument()
+      })
+
+      // Should recover to default state
+      expect(screen.getByText('Execute Workflow')).toBeInTheDocument()
+    })
+
+    test('should handle workflow state reset', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add blocks
+      const readCsvBlock = screen.getByText('Read CSV')
+      await userEvent.click(readCsvBlock)
+
+      // Should maintain state
+      expect(screen.getByText('Execute Workflow')).toBeInTheDocument()
+    })
+  })
+
+  describe('Performance and Scalability', () => {
+    test('should handle workflow with many blocks', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add many blocks
+      const readCsvBlock = screen.getByText('Read CSV')
+      const filterBlock = screen.getByText('Filter')
+      
+      for (let i = 0; i < 10; i++) {
+        await userEvent.click(readCsvBlock)
+        await userEvent.click(filterBlock)
+      }
+
+      // Should still be responsive
+      expect(screen.getByText('Execute Workflow')).toBeInTheDocument()
+    })
+
+    test('should handle large parameter values', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Filter')).toBeInTheDocument()
+      })
+
+      // Add filter block
+      const filterBlock = screen.getByText('Filter')
+      await userEvent.click(filterBlock)
+
+      // This would test large parameter handling in BlockConfigPanel
+      // For now, we test basic functionality
+      expect(screen.getByText('Execute Workflow')).toBeInTheDocument()
+    })
+
+    test('should handle memory cleanup after workflow removal', async () => {
+      render(<WorkflowBuilder />)
+      
+      await waitFor(() => {
+        expect(screen.getByText('Read CSV')).toBeInTheDocument()
+      })
+
+      // Add and remove blocks multiple times
+      const readCsvBlock = screen.getByText('Read CSV')
+      
+      for (let i = 0; i < 5; i++) {
+        await userEvent.click(readCsvBlock)
+        // In a real scenario, you'd remove blocks here
+      }
+
+      // Should handle without memory leaks
+      expect(screen.getByText('Execute Workflow')).toBeInTheDocument()
     })
   })
 

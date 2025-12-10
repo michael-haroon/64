@@ -3,33 +3,29 @@ import pandas as pd
 import json
 import asyncio
 import logging
+import time
+import random
 from typing import Dict, Any, Optional
 from abc import ABC, abstractmethod
 from enum import Enum
 import aiohttp
 
 from .performance_monitor import perf_monitor
+from .telemetry import telemetry
 
 logger = logging.getLogger(__name__)
 
 import os
 
 def get_data_path(file_path: str) -> str:
-    """Resolve file path for data files in Docker and local testing."""
-
-    # 1. Docker mode: /app/data must exist in the container
-    docker_data_dir = "/app/data"
-    if os.path.exists(docker_data_dir):
-        return os.path.join(docker_data_dir, file_path)
-
-    # 2. Local mode: backend/app/ → backend/ → sixtyfour/ → data/
-    # __file__ is backend/app/blocks.py
-    app_dir = os.path.dirname(os.path.abspath(__file__))          # backend/app
-    backend_dir = os.path.abspath(os.path.join(app_dir, ".."))    # backend
-    project_root = os.path.abspath(os.path.join(backend_dir, ".."))  # project-root
-    local_data_dir = os.path.join(project_root, "data")
-
-    return os.path.join(local_data_dir, file_path)
+    """Resolve file paths - use absolute paths directly, fallback to /app/data for relative paths."""
+    
+    # If absolute path, return as-is
+    if os.path.isabs(file_path):
+        return file_path
+    
+    # For relative paths, use /app/data as base
+    return os.path.join("/app/data", file_path)
 
 class BlockType(str, Enum):
     READ_CSV = "read_csv"
@@ -76,10 +72,10 @@ class ReadCSVBlock(Block):
         if not resolved_path.endswith('.csv'):
             raise ValueError("File must have .csv extension")
         
-        # Read CSV and convert all values to strings
+        # Read CSV
         df = pd.read_csv(resolved_path)
         logger.info(f"Read file!\n Resolved path: {resolved_path}\n Original path: {file_path}")
-        return df.astype(str)
+        return df
 
 class EnrichLeadBlock(Block):
     """Enrich lead data using Sixtyfour API"""
@@ -101,7 +97,7 @@ class EnrichLeadBlock(Block):
 
         for col, val in row.items():
             if pd.notna(val):
-                lead[col] = val  # keep original column name + type
+                lead[col] = str(val)  # Convert to string for JSON serialization
 
         return lead
     
@@ -112,96 +108,163 @@ class EnrichLeadBlock(Block):
             logger.info(f'Using user-given struct: {self.struct}')
             return self.struct
         
-        # Default struct if none provided - collect common fields
-        logger.warning('No struct provided. Using the default.')
-        return {
-            "name": "The individual's full name",
-            "email": "The individual's email address",
-            "phone": "The individual's phone number",
-            "company": "The company the individual is associated with",
-            "title": "The individual's job title",
-            "linkedin": "LinkedIn URL for the person",
-            "website": "Company website URL",
-            "location": "The individual's location and/or company location",
-            "industry": "Industry the person operates in"
-        }
+        # Raise error if no struct provided
+        raise ValueError("struct parameter is required for Enrich Lead block")
     
     @perf_monitor.time_async_function("enrich_single_lead")
     async def enrich_single_lead(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
-        """Enrich a single lead with retry logic"""
-        url = f"{self.api_base_url}/enrich-lead"
-        headers = {
-            "x-api-key": self.api_key,
-            "Content-Type": "application/json"
-        }
-        
-        # Build request payload according to API spec
-        lead_info = self._build_lead_info(row)
-        struct = self._build_struct()
-        
-        logger.info(f"Enriching lead for {lead_info.get('name', 'unknown')}...")
+        """Enrich a single lead with comprehensive OpenTelemetry tracking"""
+        async with telemetry.trace_async("sixtyfour.api.enrich_lead", {
+            "lead.name": row.get('name', 'unknown'),
+            "lead.company": row.get('company', 'unknown'),
+            "struct.fields_count": len(self._build_struct()),
+            "api.endpoint": f"{self.api_base_url}/enrich-lead"
+        }) as span:
+            
+            url = f"{self.api_base_url}/enrich-lead"
+            headers = telemetry.add_traceparent_to_headers({
+                "x-api-key": self.api_key,
+                "Content-Type": "application/json"
+            })
+            
+            # Build request payload according to API spec
+            lead_info = self._build_lead_info(row)
+            struct = self._build_struct()
+            
+            logger.info(f"Enriching lead for {lead_info.get('name', 'unknown')}...")
 
-        payload = {
-            "lead_info": lead_info,
-            "struct": struct
-        }
-        
-        # Add research_plan if provided
-        if "research_plan" in self.parameters:
-            payload["research_plan"] = self.parameters["research_plan"]
-        
-        # Retry configuration
-        max_retries = 3
-        base_delay = 1.0  # 1 second base delay
-        max_delay = 60.0  # 60 seconds max delay
-        
-        api_start_time = time.perf_counter()
-        
-        for attempt in range(max_retries + 1):
-            try:
-                # Set timeout to 15 minutes as per API documentation
-                timeout = aiohttp.ClientTimeout(total=900)  # 15 minutes
-                async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
-                    if response.status == 200:
-                        data = await response.json()
-                        api_end_time = time.perf_counter()
-                        api_duration = (api_end_time - api_start_time) * 1000
-                        logger.info(f"API call completed in {api_duration:.2f}ms")
-                        logger.info(f"Gathered enriched data for {lead_info.get('name', 'unknown')}!")
-                        logger.info(f'Datatype: {type(data)}')
-                        return data
-                    elif response.status in [429, 502, 503, 504]:  # Retryable status codes
-                        error_text = await response.text()
-                        if attempt < max_retries:
-                            delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
-                            logger.warning(f"API error {response.status}, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {error_text}")
-                            await asyncio.sleep(delay)
-                            continue
-                        else:
-                            return {"error": f"API error after {max_retries + 1} attempts: {response.status} - {error_text}"}
+            payload = {
+                "lead_info": lead_info,
+                "struct": struct
+            }
+            
+            # Add research_plan if provided
+            if "research_plan" in self.parameters:
+                payload["research_plan"] = self.parameters["research_plan"]
+            
+            # Retry configuration
+            max_retries = 3
+            base_delay = 1.0  # 1 second base delay
+            max_delay = 60.0  # 60 seconds max delay
+            
+            for attempt in range(max_retries + 1):
+                attempt_start_time_ns = time.perf_counter_ns()
+                
+                try:
+                    # Set timeout to 15 minutes as per API documentation
+                    timeout = aiohttp.ClientTimeout(total=900)  # 15 minutes
+                    
+                    async with telemetry.trace_async("http.request", {
+                        "http.method": "POST",
+                        "http.url": url,
+                        "http.retry_attempt": attempt + 1,
+                        "http.max_retries": max_retries + 1
+                    }) as http_span:
+                        
+                        async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
+                            api_end_time_ns = time.perf_counter_ns()
+                            api_duration_ms = (api_end_time_ns - attempt_start_time_ns) / 1_000_000
+                            
+                            # Add HTTP-specific attributes
+                            http_span.set_attribute("http.status_code", response.status)
+                            http_span.set_attribute("http.response_time_ms", api_duration_ms)
+                            
+                            if response.status == 200:
+                                data = await response.json()
+                                
+                                # Log comprehensive performance metrics
+                                telemetry.log_performance(
+                                    operation="enrich_lead_api_success",
+                                    duration_us=(api_end_time_ns - attempt_start_time_ns) / 1000,
+                                    sixtyfour_duration_ms=api_duration_ms,
+                                    additional_attrs={
+                                        "lead_name": lead_info.get('name', 'unknown'),
+                                        "attempt": attempt + 1,
+                                        "response_size_bytes": len(str(data)),
+                                        "struct_fields": len(struct),
+                                        "api_endpoint": url
+                                    }
+                                )
+                                
+                                logger.info(f"API call completed in {api_duration_ms:.2f}ms")
+                                logger.info(f"Gathered enriched data for {lead_info.get('name', 'unknown')}!")
+                                logger.info(f'Datatype: {type(data)}')
+                                return data
+                                
+                            elif response.status in [429, 502, 503, 504]:  # Retryable status codes
+                                error_text = await response.text()
+                                http_span.set_attribute("http.error", error_text)
+                                
+                                if attempt < max_retries:
+                                    delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                                    logger.warning(f"API error {response.status}, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {error_text}")
+                                    await asyncio.sleep(delay)
+                                    continue
+                                else:
+                                    # Log final failure
+                                    telemetry.log_performance(
+                                        operation="enrich_lead_api_failed",
+                                        duration_us=(api_end_time_ns - attempt_start_time_ns) / 1000,
+                                        sixtyfour_duration_ms=api_duration_ms,
+                                        additional_attrs={
+                                            "lead_name": lead_info.get('name', 'unknown'),
+                                            "final_attempt": attempt + 1,
+                                            "error_status": response.status,
+                                            "error_message": error_text
+                                        }
+                                    )
+                                    return {"error": f"API error after {max_retries + 1} attempts: {response.status} - {error_text}"}
+                            else:
+                                error_text = await response.text()
+                                http_span.set_attribute("http.error", error_text)
+                                return {"error": f"API error: {response.status} - {error_text}"}
+                                
+                except asyncio.TimeoutError:
+                    timeout_duration_ms = (time.perf_counter_ns() - attempt_start_time_ns) / 1_000_000
+                    
+                    if attempt < max_retries:
+                        delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                        logger.warning(f"Request timeout, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1})")
+                        await asyncio.sleep(delay)
+                        continue
                     else:
-                        error_text = await response.text()
-                        return {"error": f"API error: {response.status} - {error_text}"}
-            except asyncio.TimeoutError:
-                if attempt < max_retries:
-                    delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
-                    logger.warning(f"Request timeout, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1})")
-                    await asyncio.sleep(delay)
-                    continue
-                else:
-                    return {"error": f"Request timeout after {max_retries + 1} attempts - enrich-lead endpoint can take up to 15 minutes"}
-            except aiohttp.ClientError as e:
-                if attempt < max_retries:
-                    delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
-                    logger.warning(f"Client error, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {str(e)}")
-                    await asyncio.sleep(delay)
-                    continue
-                else:
-                    return {"error": f"Client error after {max_retries + 1} attempts: {str(e)}"}
-            except Exception as e:
-                return {"error": str(e)}
-        
-        return {"error": "Unexpected error in retry logic"}
+                        telemetry.log_performance(
+                            operation="enrich_lead_api_timeout",
+                            duration_us=(time.perf_counter_ns() - attempt_start_time_ns) / 1000,
+                            sixtyfour_duration_ms=timeout_duration_ms,
+                            additional_attrs={
+                                "lead_name": lead_info.get('name', 'unknown'),
+                                "final_attempt": attempt + 1,
+                                "timeout_s": 900
+                            }
+                        )
+                        return {"error": f"Request timeout after {max_retries + 1} attempts - enrich-lead endpoint can take up to 15 minutes"}
+                        
+                except aiohttp.ClientError as e:
+                    error_duration_ms = (time.perf_counter_ns() - attempt_start_time_ns) / 1_000_000
+                    
+                    if attempt < max_retries:
+                        delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                        logger.warning(f"Client error, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1}): {str(e)}")
+                        await asyncio.sleep(delay)
+                        continue
+                    else:
+                        telemetry.log_performance(
+                            operation="enrich_lead_api_client_error",
+                            duration_us=(time.perf_counter_ns() - attempt_start_time_ns) / 1000,
+                            sixtyfour_duration_ms=error_duration_ms,
+                            additional_attrs={
+                                "lead_name": lead_info.get('name', 'unknown'),
+                                "final_attempt": attempt + 1,
+                                "client_error": str(e)
+                            }
+                        )
+                        return {"error": f"Client error after {max_retries + 1} attempts: {str(e)}"}
+                        
+                except Exception as e:
+                    return {"error": str(e)}
+            
+            return {"error": "Unexpected error in retry logic"}
     
     @perf_monitor.time_async_function("enrich_lead")
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
@@ -248,8 +311,8 @@ class EnrichLeadBlock(Block):
                         result_df["enrich_error"] = None
                     result_df.at[df.index[idx], "enrich_error"] = str(result["error"])
         
-        # Return the dataframe with all values converted to strings
-        return result_df.astype(str)
+        # Return the dataframe without forcing string conversion
+        return result_df
 
 class EnrichCompanyBlock(Block):
     ### TODO ###
@@ -271,12 +334,8 @@ class EnrichCompanyBlock(Block):
             logger.info(f'Using user-given struct: {self.struct}')
             return self.struct
         
-        # Default struct if none provided - collect common fields
-        logger.warning('No struct provided. Using the default.')
-        return {
-            "instagram_url": "Instagram url for the photography company",
-            "num_employees": "How many employees work there, give approximation if you don't have exact number",
-        }
+        # Raise error if no struct provided
+        raise ValueError("struct parameter is required for Enrich Company block")
     
     async def enrich_single_company(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
         """Enrich a single lead"""
@@ -367,7 +426,7 @@ class FindEmailBlock(Block):
 
         for col, val in row.items():
             if pd.notna(val):
-                lead[col] = val  # keep original column name + type
+                lead[col] = str(val)  # Convert to string for JSON serialization
 
         return lead
 
@@ -490,8 +549,8 @@ class FindEmailBlock(Block):
                         result_df["find_email_error"] = None
                     result_df.at[df.index[idx], "find_email_error"] = str(result["error"])
         
-        # Return the dataframe with all values converted to strings
-        return result_df.astype(str)
+        # Return the dataframe without forcing string conversion
+        return result_df
 
 class FilterBlock(Block):
     """Filter dataframe rows based on conditions"""
@@ -505,8 +564,7 @@ class FilterBlock(Block):
         
         condition = self.parameters.get("condition")
         if not condition:
-            logger.info("No condition provided. Skipping filter.")
-            return df
+            raise ValueError("condition parameter is required for Filter block")
                 
         try:
             logger.info(f'Filtering dataframe with condition {condition}')
@@ -515,8 +573,6 @@ class FilterBlock(Block):
             
             if isinstance(filtered_mask, pd.Series) and filtered_mask.dtype == bool:
                 filtered_df = df[filtered_mask]
-                # Convert all values to strings for consistent handling
-                filtered_df = filtered_df.astype(str)
                 logger.info(f'Filtered! Kept {len(filtered_df)} out of {len(df)} rows.')
                 return filtered_df
             else:
@@ -542,8 +598,7 @@ class SaveCSVBlock(Block):
         
         file_path = self.parameters.get("file_path")
         if not file_path:
-            logger.info("No save path provided. Saving to OUTPUT.csv in data directory.")
-            resolved_path = get_data_path("OUTPUT.csv")
+            raise ValueError("No save path provided")
         else:
             resolved_path = get_data_path(file_path)
 
@@ -555,9 +610,9 @@ class SaveCSVBlock(Block):
         # Save to CSV
         df.to_csv(resolved_path, index=False)
         
-        # Return the dataframe unchanged (for chaining) - ensure all values are strings
+        # Return the dataframe unchanged (for chaining)
         logger.info('Saved!')
-        return df.astype(str)
+        return df
 
 def create_block(block_config: Dict[str, Any]) -> Block:
     """Factory function to create a block from configuration"""

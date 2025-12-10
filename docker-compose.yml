@@ -13,6 +13,7 @@ services:
       - SIXTYFOUR_API_BASE_URL=${SIXTYFOUR_API_BASE_URL:-https://api.sixtyfour.ai}
     volumes:
       - ./data:/app/data
+      - ./data/test_data:/app/data/test_data
     depends_on:
       - redis
       - postgres
@@ -62,6 +63,7 @@ services:
       - SIXTYFOUR_API_BASE_URL=${SIXTYFOUR_API_BASE_URL:-https://api.sixtyfour.ai}
     volumes:
       - ./data:/app/data
+      - ./data/test_data:/app/data/test_data
     depends_on:
       - redis
       - postgres
@@ -72,6 +74,7 @@ services:
     build: ./backend
     command: celery -A app.celery_app beat --loglevel=info
     environment:
+      - APP_ENV=test
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0

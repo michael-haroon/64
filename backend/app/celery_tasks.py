@@ -1,7 +1,7 @@
 from celery import Task
 from app.celery_app import celery_app
 from app.workflow_engine import WorkflowEngine, WorkflowJob
-from app.blocks import create_block
+from app.blocks import BlockType, create_block
 from app.database import SessionLocal, init_db
 from app.models import Job, JobStep
 from typing import List, Dict, Any
@@ -60,10 +60,16 @@ def execute_workflow_task(self, job_id: str, blocks: List[Dict[str, Any]], name:
         df = None
         total_blocks = len(blocks)
         intermediate_results = []
+        read_csv_count = 0
         
         for idx, block_config in enumerate(blocks):
             block_type = block_config.get("type", "unknown")
             block_parameters = block_config.get("parameters", {})
+
+            if block_type == BlockType.READ_CSV:
+                read_csv_count += 1
+            if read_csv_count > 1:
+                raise ValueError("Only one 'Read CSV' block is allowed in the workflow")
             
             # Create job step record
             step = JobStep(
@@ -235,31 +241,23 @@ def execute_workflow_task(self, job_id: str, blocks: List[Dict[str, Any]], name:
         }
         
     except Exception as e:
-        # Update with error state
-        error_meta = {
-            'progress': job.progress if job else 0,
-            'current_block': job.current_block if job else None,
-            'current_block_index': job.current_block_index if job else None,
-            'total_blocks': len(blocks) if blocks else 0,
-            'status': 'failed',
-            'message': f'Workflow execution failed: {str(e)}',
-            'error': str(e),
-            'failed_at': datetime.now().isoformat()
-        }
-        
-        self.update_state(state='FAILURE', meta=error_meta)
-        
-        # Update job record
+        # Update database only - let Celery handle the exception automatically
         if job:
             job.status = "FAILURE"
             job.error = str(e)
             job.failed_at = datetime.now()
             job.last_state = "FAILURE"
-            job.last_meta = error_meta
+            job.last_meta = {
+                'current_block': job.current_block,
+                'current_block_index': job.current_block_index,
+                'total_blocks': len(blocks),
+                'error': str(e),
+                'progress': job.progress
+            }
             db.commit()
         
         # Update current step with error if exists
-        if job and blocks:
+        if job and blocks and job.current_block_index is not None:
             current_step = db.query(JobStep).filter(
                 JobStep.task_id == job_id,
                 JobStep.step_index == job.current_block_index
@@ -271,6 +269,7 @@ def execute_workflow_task(self, job_id: str, blocks: List[Dict[str, Any]], name:
                 current_step.message = f"Failed during {current_step.block_type} execution: {str(e)}"
                 db.commit()
         
+        # Let Celery handle the exception itself - it will automatically store exc_type, exc_message, etc.
         raise
         
     finally:

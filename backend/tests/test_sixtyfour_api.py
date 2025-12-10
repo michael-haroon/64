@@ -140,7 +140,7 @@ class TestFindEmailBlock:
             "blocks": [
                 {
                     "type": BlockType.READ_CSV,
-                    "parameters": {"file_path": str(sample_csv_file.name)}
+                    "parameters": {"file_path": str(TEST_DATA_DIR / sample_csv_file.name)}
                 },
                 {
                     "type": BlockType.ENRICH_LEAD,
@@ -175,16 +175,17 @@ class TestAPIWorkflowIntegration:
         if not os.getenv("SIXTYFOUR_API_KEY"):
             pytest.skip("SIXTYFOUR_API_KEY not set")
         
+        output_path = TEST_DATA_DIR / "enriched_output.csv"
         blocks = [
-            {"type": BlockType.READ_CSV, "parameters": {"file_path": "test.csv"}},
-            {"type": BlockType.ENRICH_LEAD, "parameters": {}},
-            {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "enriched_output.csv"}}
+            {"type": BlockType.READ_CSV, "parameters": {"file_path": str(TEST_DATA_DIR / "test.csv")}},
+            {"type": BlockType.ENRICH_LEAD, "parameters": {"struct": {"name": "Full name", "email": "Email address"}}},
+            {"type": BlockType.SAVE_CSV, "parameters": {"file_path": str(output_path)}}
         ]
         
         job = await workflow_engine.create_job(blocks, "API Enrichment Test")
         
         try:
-            await workflow_engine.execute_job(job.job_id)
+            await workflow_engine._execute_job(job.job_id)
             
             assert job.status == "completed"
             assert job.progress == 100.0
@@ -201,16 +202,17 @@ class TestAPIWorkflowIntegration:
         if not os.getenv("SIXTYFOUR_API_KEY"):
             pytest.skip("SIXTYFOUR_API_KEY not set")
         
+        output_path = TEST_DATA_DIR / "emails_output.csv"
         blocks = [
-            {"type": BlockType.READ_CSV, "parameters": {"file_path": "test.csv"}},
+            {"type": BlockType.READ_CSV, "parameters": {"file_path": str(TEST_DATA_DIR / "test.csv")}},
             {"type": BlockType.FIND_EMAIL, "parameters": {"mode": "PROFESSIONAL"}},
-            {"type": BlockType.SAVE_CSV, "parameters": {"file_path": "emails_output.csv"}}
+            {"type": BlockType.SAVE_CSV, "parameters": {"file_path": str(output_path)}}
         ]
         
         job = await workflow_engine.create_job(blocks, "API Email Finder Test")
         
         try:
-            await workflow_engine.execute_job(job.job_id)
+            await workflow_engine._execute_job(job.job_id)
             
             assert job.status == "completed"
             assert job.progress == 100.0
@@ -276,11 +278,16 @@ class TestAPIEndpointIntegration:
             "blocks": [
                 {
                     "type": BlockType.READ_CSV,
-                    "parameters": {"file_path": str(sample_csv_file.name)}
+                    "parameters": {"file_path": str(TEST_DATA_DIR / sample_csv_file.name)}
                 },
                 {
                     "type": BlockType.ENRICH_LEAD,
-                    "parameters": {}
+                    "parameters": {
+                        "struct": {
+                            "name": "Full name",
+                            "email": "Email address"
+                        }
+                    }
                 }
             ],
             "name": "API Enrichment Test"
@@ -321,7 +328,7 @@ class TestAPIEndpointIntegration:
             "blocks": [
                 {
                     "type": BlockType.READ_CSV,
-                    "parameters": {"file_path": str(sample_csv_file.name)}
+                    "parameters": {"file_path": str(TEST_DATA_DIR / sample_csv_file.name)}
                 },
                 {
                     "type": BlockType.FIND_EMAIL,

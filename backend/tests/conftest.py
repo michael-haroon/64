@@ -7,6 +7,11 @@ from typing import Generator
 from app.blocks import BlockType
 
 
+@pytest.fixture(autouse=True, scope="session")
+def set_test_env():
+    os.environ["APP_ENV"] = "test"
+
+
 @pytest.fixture(scope="module")
 def test_client() -> Generator:
     """Create a test client for the FastAPI app."""
@@ -22,7 +27,7 @@ def sample_simple_workflow() -> dict:
             {
                 "type": BlockType.READ_CSV,
                 "parameters": {
-                    "file_path": "tests/test_data/test.csv"
+                    "file_path": "/app/data/test_data/test.csv"
                 }
             },
             {
@@ -43,7 +48,7 @@ def sample_job() -> WorkflowJob:
             {
                 "type": BlockType.READ_CSV,
                 "parameters": {
-                    "file_path": "tests/test_data/test.csv"
+                    "file_path": "/app/data/test_data/test.csv"
                 }
             },
             {
@@ -64,7 +69,7 @@ def sample_enrichment_workflow() -> dict:
             {
                 "type": BlockType.READ_CSV,
                 "parameters": {
-                    "file_path": "tests/test_data/test.csv"
+                    "file_path": "/app/data/test_data/test.csv"
                 }
             },
             {
@@ -95,7 +100,7 @@ def sample_email_finder_workflow() -> dict:
             {
                 "type": BlockType.READ_CSV,
                 "parameters": {
-                    "file_path": "tests/test_data/test.csv"
+                    "file_path": "/app/data/test_data/test.csv"
                 }
             },
             {
@@ -128,7 +133,7 @@ def sample_complex_workflow() -> dict:
             {
                 "type": BlockType.READ_CSV,
                 "parameters": {
-                    "file_path": "tests/test_data/test.csv"
+                    "file_path": "/app/data/test_data/test.csv"
                 }
             },
             {
@@ -179,7 +184,7 @@ def sample_enrichment_job() -> WorkflowJob:
             {
                 "type": BlockType.READ_CSV,
                 "parameters": {
-                    "file_path": "tests/test_data/test.csv"
+                    "file_path": "/app/data/test_data/test.csv"
                 }
             },
             {

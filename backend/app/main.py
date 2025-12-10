@@ -7,6 +7,7 @@ import os
 import uuid
 from dotenv import load_dotenv
 import time
+from opentelemetry import trace
 
 from app.workflow_engine import WorkflowEngine, WorkflowJob
 from app.blocks import Block, BlockType
@@ -14,9 +15,13 @@ from app.celery_tasks import execute_workflow_task
 from app.database import init_db, get_db
 from app.models import Job, JobStep
 from app.performance_monitor import perf_monitor
+from app.telemetry import telemetry
 from sqlalchemy.orm import Session
 
 load_dotenv()
+
+# Initialize OpenTelemetry before creating the FastAPI app
+telemetry.setup_telemetry()
 
 app = FastAPI(title="Sixtyfour Workflow Engine")
 
@@ -130,11 +135,11 @@ async def get_blocks():
                 }
             },
             {
-                "type": BlockType.FIND_EMAIL,
+                "type": BlockType.FILTER,
                 "name": "Filter",
                 "description": "Filter rows based on conditions",
                 "parameters": {
-                    "condition": {"type": "string", "required": True, "description": "Filter condition using pandas.DataFrame filtering (e.g., \"df['name'].str.contains('64')\"). For simplicity, all elements in your CSV will be STRINGS, so filter for strings."}
+                    "condition": {"type": "string", "required": False, "description": "Filter condition using pandas.DataFrame filtering (e.g., \"df['name'].str.contains('64')\")."}
                 }
             },
             {
@@ -142,7 +147,7 @@ async def get_blocks():
                 "name": "Save CSV",
                 "description": "Save the dataframe to a CSV file",
                 "parameters": {
-                    "file_path": {"type": "string", "required": True, "description": "Output file path"}
+                    "file_path": {"type": "string", "required": False, "description": "Output file path"}
                 }
             },
             ### TODO: implement enrich_company block
@@ -160,33 +165,59 @@ async def get_blocks():
 
 @app.post("/api/workflows/execute", response_model=JobResponse)
 async def execute_workflow(request: WorkflowRequest):
-    """Execute a workflow"""
-    try:
-        job_id = str(uuid.uuid4())
+    """Execute a workflow with comprehensive performance tracking"""
+    async with telemetry.trace_async("workflow.execute", {
+        "workflow.name": request.name,
+        "workflow.blocks_count": len(request.blocks),
+        "workflow.block_types": [block.get("type") for block in request.blocks]
+    }) as span:
+        start_time_ns = time.perf_counter_ns()
         
-        # Submit to Celery instead of BackgroundTasks
-        task = execute_workflow_task.delay(
-            job_id=job_id,
-            blocks=request.blocks,
-            name=request.name
-        )
-        
-        return JobResponse(
-            job_id=task.id,
-            status="pending",
-            progress=0.0,
-            current_block=None,
-            current_block_index=None,
-            total_blocks=len(request.blocks),
-            blocks=request.blocks,
-            intermediate_results=None,
-            created_at=None,
-            started_at=None,
-            completed_at=None,
-            failed_at=None
-        )
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        try:
+            job_id = str(uuid.uuid4())
+            
+            # Track submission timing
+            submission_time_us = (time.perf_counter_ns() - start_time_ns) / 1000
+            
+            # Submit to Celery instead of BackgroundTasks
+            task = execute_workflow_task.delay(
+                job_id=job_id,
+                blocks=request.blocks,
+                name=request.name
+            )
+            
+            total_time_us = (time.perf_counter_ns() - start_time_ns) / 1000
+            
+            # Log performance metrics
+            telemetry.log_performance(
+                operation="workflow_submit",
+                duration_us=total_time_us,
+                additional_attrs={
+                    "submission_time_us": submission_time_us,
+                    "celery_submit_time_us": (total_time_us - submission_time_us),
+                    "job_id": job_id,
+                    "blocks_count": len(request.blocks)
+                }
+            )
+            
+            return JobResponse(
+                job_id=job_id,
+                status="pending",
+                progress=0.0,
+                current_block=None,
+                current_block_index=None,
+                total_blocks=len(request.blocks),
+                blocks=request.blocks,
+                intermediate_results=None,
+                created_at=None,
+                started_at=None,
+                completed_at=None,
+                failed_at=None
+            )
+        except Exception as e:
+            # Record error in span
+            span.set_status(trace.Status(trace.StatusCode.ERROR, str(e)))
+            raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/api/jobs/{job_id}", response_model=JobResponse)
 async def get_job_status(job_id: str, db: Session = Depends(get_db)):
@@ -306,23 +337,31 @@ async def get_job_status(job_id: str, db: Session = Depends(get_db)):
             failed_at=None
         )
     elif task.state == 'FAILURE':
-        meta = task.info or {}
+        # Handle exception object or metadata
+        error_message = 'Unknown error'
+        if isinstance(task.info, dict):
+            meta = task.info
+            error_message = meta.get('error', 'Unknown error')
+        else:
+            # task.info is the exception object itself
+            error_message = str(task.info) if task.info else 'Unknown error'
+        
         return JobResponse(
             job_id=job_id,
             status="failed",
             progress=0.0,
             current_block=None,
             current_block_index=None,
-            total_blocks=meta.get('total_blocks'),
+            total_blocks=None,
             blocks=None,
-            error=meta.get('error', 'Unknown error'),
+            error=error_message,
             result_path=None,
             intermediate_results=None,
             steps=[],  # No database steps available
             created_at=None,
             started_at=None,
             completed_at=None,
-            failed_at=meta.get('failed_at')
+            failed_at=None
         )
     else:
         raise HTTPException(status_code=404, detail="Job not found")

@@ -151,19 +151,7 @@ export class EnrichLeadBlock extends Block {
       return struct;
     }
 
-    // Default struct
-    console.warn('No struct provided. Using the default.');
-    return {
-      "name": "The individual's full name",
-      "email": "The individual's email address",
-      "phone": "The individual's phone number",
-      "company": "The company the individual is associated with",
-      "title": "The individual's job title",
-      "linkedin": "LinkedIn URL for the person",
-      "website": "Company website URL",
-      "location": "The individual's location and/or company location",
-      "industry": "Industry the person operates in"
-    };
+    throw new Error('struct parameter is required for Enrich Lead block');
   }
 
   private async enrichSingleLead(row: any): Promise<Record<string, any>> {
@@ -300,7 +288,10 @@ export class FindEmailBlock extends Block {
     super('find_email', parameters);
     this.apiKey = process.env.SIXTYFOUR_API_KEY || '';
     this.apiBaseUrl = process.env.SIXTYFOUR_API_BASE_URL || 'https://api.sixtyfour.ai';
-    this.mode = parameters.mode || 'PROFESSIONAL'; // PROFESSIONAL or PERSONAL
+    this.mode = parameters.mode;
+    if (!this.mode) {
+      throw new Error('mode parameter is required for Find Email block');
+    }
   }
 
   private buildLead(row: any): Record<string, any> {
