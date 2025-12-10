@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { api, JobResponse } from '@/lib/api'
-import { RefreshCw, Download, CheckCircle, XCircle, Clock, Loader } from 'lucide-react'
+import { RefreshCw, Download, CheckCircle, XCircle, Clock, Loader, X } from 'lucide-react'
 
 // Helper function to format duration
 const formatDuration = (ms: number): string => {
@@ -31,7 +31,6 @@ export default function JobMonitor() {
   const [jobs, setJobs] = useState<Job[]>([])
   const [selectedJob, setSelectedJob] = useState<JobResponse | null>(null)
   const [loading, setLoading] = useState(true)
-  const [polling, setPolling] = useState<Set<string>>(new Set())
   const [elapsedTime, setElapsedTime] = useState<number | null>(null)
 
   useEffect(() => {
@@ -55,38 +54,49 @@ export default function JobMonitor() {
     }
   }, [selectedJob?.status, selectedJob?.started_at])
 
+// Poll selected job status
   useEffect(() => {
-    // Poll selected job if it's running
-    if (selectedJob && (selectedJob.status === 'running' || selectedJob.status === 'pending')) {
-      if (!polling.has(selectedJob.job_id)) {
-        setPolling((prev) => new Set(prev).add(selectedJob.job_id))
-        const interval = setInterval(async () => {
-          try {
-            const updated = await api.getJobStatus(selectedJob.job_id)
-            setSelectedJob(updated)
-            if (updated.status === 'completed' || updated.status === 'failed') {
-              setPolling((prev) => {
-                const next = new Set(prev)
-                next.delete(selectedJob.job_id)
-                return next
-              })
-              clearInterval(interval)
-            }
-          } catch (error) {
-            console.error('Failed to poll job status:', error)
-          }
-        }, 1000)
-        return () => clearInterval(interval)
-      }
-    }
-  }, [selectedJob, polling])
+    // 1. Safety checks: If no job, or job is already finished, do nothing.
+    if (!selectedJob) return
 
+    const isFinished = ['completed', 'failed', 'success', 'failure'].includes(selectedJob.status)
+    if (isFinished) return
+
+    // 2. Start Polling
+    const interval = setInterval(async () => {
+      try {
+        const updated = await api.getJobStatus(selectedJob.job_id)
+        
+        // Update the view
+        // We use a functional update to ensure we don't overwrite if the user switched jobs really fast
+        setSelectedJob(current => (current?.job_id === updated.job_id ? updated : current))
+        
+        // 3. Check for completion inside the poll
+        if (['completed', 'failed', 'success', 'failure'].includes(updated.status)) {
+          clearInterval(interval) // Stop polling this specific job
+          
+          // Refresh the sidebar list so the status icon updates there too
+          loadJobs() 
+        }
+      } catch (error) {
+        console.error('Failed to poll job status:', error)
+      }
+    }, 1000)
+
+    // 4. Cleanup: This runs automatically when you switch to a different job 
+    // or unmount the component.
+    return () => clearInterval(interval)
+    
+  }, [selectedJob?.job_id, selectedJob?.status])
+  
   const loadJobs = async () => {
     try {
       const data = await api.listJobs()
       setJobs(data.jobs.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()))
+      return data.jobs
     } catch (error) {
       console.error('Failed to load jobs:', error)
+      return []
     } finally {
       setLoading(false)
     }
@@ -112,6 +122,25 @@ export default function JobMonitor() {
       // Show error state
       setSelectedJob(null)
     }
+  }
+
+  const cancelJob = async (jobId: string) => {
+    try {
+      await api.cancelJob(jobId)
+      // Refresh the jobs list to show updated status
+      await loadJobs()
+      // If the cancelled job was selected, refresh its details
+      if (selectedJob?.job_id === jobId) {
+        await selectJob(jobId)
+      }
+    } catch (error) {
+      console.error('Failed to cancel job:', error)
+      // You might want to show an error toast here
+    }
+  }
+
+  const canCancelJob = (status: string) => {
+    return ['pending', 'running'].includes(status)
   }
 
   const getStatusIcon = (status: string) => {
@@ -208,16 +237,30 @@ export default function JobMonitor() {
           ) : (
             <div className="divide-y divide-gray-200">
               {jobs.map((job) => (
-                <button
+                <div
                   key={job.job_id}
                   onClick={() => selectJob(job.job_id)}
-                  className={`w-full text-left p-4 hover:bg-gray-50 transition-colors ${
+                  className={`w-full text-left p-4 hover:bg-gray-50 transition-colors cursor-pointer ${
                     selectedJob?.job_id === job.job_id ? 'bg-blue-50' : ''
                   }`}
                 >
                   <div className="flex items-start justify-between mb-2">
                     <div className="font-medium text-gray-900 truncate">{job.name}</div>
-                    {getStatusIcon(job.status)}
+                    <div className="flex items-center gap-2">
+                      {getStatusIcon(job.status)}
+                      {canCancelJob(job.status) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            cancelJob(job.job_id)
+                          }}
+                          className="p-1 text-red-600 hover:text-red-800 hover:bg-red-50 rounded transition-colors"
+                          title="Cancel this job"
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="text-xs text-gray-600 mb-2">
                     {new Date(job.created_at).toLocaleString()}
@@ -231,7 +274,7 @@ export default function JobMonitor() {
                     </div>
                     <span className="text-xs text-gray-600">{Math.round(job.progress)}%</span>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
           )}
@@ -245,13 +288,25 @@ export default function JobMonitor() {
             <div className="p-6 border-b border-gray-200 bg-white">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-xl font-semibold text-gray-900">Job Details</h2>
-                <span
-                  className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(
-                    selectedJob.status
-                  )}`}
-                >
-                  {selectedJob.status}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span
+                    className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(
+                      selectedJob.status
+                    )}`}
+                  >
+                    {selectedJob.status}
+                  </span>
+                  {canCancelJob(selectedJob.status) && (
+                    <button
+                      onClick={() => cancelJob(selectedJob.job_id)}
+                      className="inline-flex items-center gap-2 px-3 py-1 bg-red-600 text-white rounded-md hover:bg-red-700 transition-colors text-sm font-medium"
+                      title="Cancel this job"
+                    >
+                      <X size={16} />
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Current Step - Prominently displayed */}
@@ -356,12 +411,16 @@ export default function JobMonitor() {
                   <h3 className="text-lg font-semibold text-gray-900 mb-4">Execution Progress</h3>
                   <div className="space-y-4">
                     {selectedJob.blocks?.map((block, blockIdx) => {
-                      // Find intermediate result for this block if it exists
+                      // Use steps data for completed steps (more reliable than intermediate_results)
+                      const stepResult = selectedJob.steps?.find(
+                        s => s.step_index === blockIdx && s.status === 'COMPLETED'
+                      )
+                      // Fallback to intermediate_results for backward compatibility
                       const intermediateResult = selectedJob.intermediate_results?.find(
                         r => r.block_index === blockIdx
                       )
                       
-                      const isCompleted = intermediateResult !== undefined
+                      const isCompleted = stepResult !== undefined || intermediateResult !== undefined
                       const isCurrent = selectedJob.status === 'running' && 
                         selectedJob.current_block_index === blockIdx
                       const isFuture = !isCompleted && !isCurrent && 
@@ -417,14 +476,17 @@ export default function JobMonitor() {
                                 {isFailed && (
                                   <span className="ml-2 text-xs text-red-600 font-normal">(Failed)</span>
                                 )}
+                                {isCompleted && !isCurrent && (
+                                  <span className="ml-2 text-xs text-green-600 font-normal">(Completed)</span>
+                                )}
                                 {isFuture && (
                                   <span className="ml-2 text-xs text-gray-500 font-normal">(Pending)</span>
                                 )}
                               </span>
                             </div>
-                            {isCompleted && intermediateResult && (
+                            {isCompleted && (stepResult || intermediateResult) && (
                               <span className="text-sm text-gray-600">
-                                {intermediateResult.row_count} rows
+                                {stepResult?.row_count || intermediateResult?.row_count} rows
                               </span>
                             )}
                           </div>
@@ -457,22 +519,22 @@ export default function JobMonitor() {
                             ) : null
                           })()}
                           
-                          {/* Show step data when available */}
-                          {intermediateResult && (
+                          {/* Show step data when available - prioritize steps data */}
+                          {(stepResult || intermediateResult) && (
                             <>
                               <div className="text-sm text-gray-600 mb-2">
-                                Columns: {intermediateResult.columns.join(', ')}
+                                Columns: {(stepResult?.columns || intermediateResult?.columns || []).join(', ')}
                               </div>
-                              {intermediateResult.sample_data && intermediateResult.sample_data.length > 0 && (
+                              {(stepResult?.sample_data || intermediateResult?.sample_data) && (
                                 <div className="mt-3">
                                   <div className="text-xs text-gray-500 mb-1">
-                                    Showing {intermediateResult.sample_data.length} of {intermediateResult.row_count} rows. Scroll to view all data.
+                                    Showing {(stepResult?.sample_data || intermediateResult?.sample_data || []).length} of {stepResult?.row_count || intermediateResult?.row_count} rows. Scroll to view all data.
                                   </div>
                                   <div className="max-h-96 overflow-auto border border-gray-200 rounded">
                                     <table className="min-w-full text-xs">
                                       <thead className="bg-gray-50 sticky top-0">
                                         <tr>
-                                          {intermediateResult.columns.map((col) => (
+                                          {(stepResult?.columns || intermediateResult?.columns || []).map((col) => (
                                             <th 
                                               key={col} 
                                               className="px-3 py-2 text-left font-medium text-gray-700 border-b border-r whitespace-nowrap"
@@ -483,9 +545,9 @@ export default function JobMonitor() {
                                         </tr>
                                       </thead>
                                       <tbody>
-                                        {intermediateResult.sample_data.map((row, rowIdx) => (
+                                        {(stepResult?.sample_data || intermediateResult?.sample_data || []).map((row, rowIdx) => (
                                           <tr key={rowIdx} className="hover:bg-gray-50">
-                                            {intermediateResult.columns.map((col) => (
+                                            {(stepResult?.columns || intermediateResult?.columns || []).map((col) => (
                                               <td 
                                                 key={`${rowIdx}-${col}`} 
                                                 className="px-3 py-2 border-b border-r text-gray-600 whitespace-nowrap"
@@ -505,7 +567,7 @@ export default function JobMonitor() {
                           )}
                           
                           {/* Show current step status only if no data yet */}
-                          {isCurrent && !intermediateResult && (
+                          {isCurrent && !stepResult && !intermediateResult && (
                             <div className="text-sm text-gray-600">
                               Processing... Results will appear here when this step completes.
                             </div>

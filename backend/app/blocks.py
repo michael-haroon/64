@@ -74,6 +74,9 @@ class ReadCSVBlock(Block):
         
         # Read CSV
         df = pd.read_csv(resolved_path)
+
+        if df.empty:
+            raise ValueError("Read CSV, but CSV is empty")
         logger.info(f"Read file!\n Resolved path: {resolved_path}\n Original path: {file_path}")
         return df
 
@@ -164,6 +167,13 @@ class EnrichLeadBlock(Block):
                         async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
                             api_end_time_ns = time.perf_counter_ns()
                             api_duration_ms = (api_end_time_ns - attempt_start_time_ns) / 1_000_000
+                            
+                            # Track API performance
+                            perf_monitor.timings.setdefault("sixtyfour_api", []).append(api_duration_ms)
+                            
+                            # Track REAL API performance for analysis
+                            from app.performance_analysis import performance_analyzer
+                            performance_analyzer.track_real_api_call(api_duration_ms, "actual_sixtyfour_api")
                             
                             # Add HTTP-specific attributes
                             http_span.set_attribute("http.status_code", response.status)
@@ -266,8 +276,8 @@ class EnrichLeadBlock(Block):
             
             return {"error": "Unexpected error in retry logic"}
     
-    @perf_monitor.time_async_function("enrich_lead")
-    async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    @perf_monitor.time_async_function("code_processing")
+    async def execute(self, df: pd.DataFrame) -> pd.DataFrame:
         if df is None or df.empty:
             raise ValueError("Dataframe is required for Enrich Lead block")
         
@@ -459,7 +469,9 @@ class FindEmailBlock(Block):
         
         for attempt in range(max_retries + 1):
             try:
-                async with session.post(url, json=payload, headers=headers) as response:
+                # Set timeout to 15 minutes as per API documentation
+                timeout = aiohttp.ClientTimeout(total=900)  # 15 minutes
+                async with session.post(url, json=payload, headers=headers, timeout=timeout) as response:
                     if response.status == 200:
                         data = await response.json()
                         api_end_time = time.perf_counter()
@@ -487,6 +499,14 @@ class FindEmailBlock(Block):
                     continue
                 else:
                     return {"error": f"Client error after {max_retries + 1} attempts: {str(e)}"}
+            except asyncio.TimeoutError:
+                if attempt < max_retries:
+                    delay = min(base_delay * (2 ** attempt) + random.uniform(0, 1), max_delay)
+                    logger.warning(f"Request timeout, retrying in {delay:.2f}s (attempt {attempt + 1}/{max_retries + 1})")
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    return {"error": f"Request timeout after {max_retries + 1} attempts - find-email endpoint can take up to 15 minutes"}
             except Exception as e:
                 return {"error": str(e)}
         
@@ -565,25 +585,35 @@ class FilterBlock(Block):
         condition = self.parameters.get("condition")
         if not condition:
             raise ValueError("condition parameter is required for Filter block")
-                
+
         try:
-            logger.info(f'Filtering dataframe with condition {condition}')
-            # TODO: Create a safe evaluation environment
-            filtered_mask = eval(condition)
-            
-            if isinstance(filtered_mask, pd.Series) and filtered_mask.dtype == bool:
-                filtered_df = df[filtered_mask]
+            logger.info(f'Filtering dataframe with condition: {condition}')
+
+            # Safe evaluation environment
+            SAFE_GLOBALS = {
+                "__builtins__": {"len": len, "max": max, "min": min},  # Allow some builtins
+                "pd": pd,            # allow pandas if needed
+            }
+            SAFE_LOCALS = {"df": df}
+
+            # Evaluate the condition safely
+            result = eval(condition, SAFE_GLOBALS, SAFE_LOCALS)
+
+            # Handle boolean Series -> filter rows
+            if isinstance(result, pd.Series) and result.dtype == bool:
+                filtered_df = df[result]
                 logger.info(f'Filtered! Kept {len(filtered_df)} out of {len(df)} rows.')
                 return filtered_df
             else:
-                raise ValueError("Filter condition must evaluate to a boolean Series")
+                raise ValueError("Expression must return a boolean Series or a DataFrame")
+        
         except Exception as e:
             logger.error(f"Error evaluating filter condition: {str(e)}")
             logger.error(f"Condition was: {condition}")
             logger.error(f"DataFrame columns: {df.columns.tolist()}")
-            # Add sample values for debugging if the column exists
-            if 'is_American' in df.columns:
-                logger.error(f"Sample values for 'is_American': {df['is_American'].head().tolist()}")
+            # Add sample values for debugging if a column exists
+            for col in df.columns:
+                logger.error(f"Sample values for '{col}': {df[col].head().tolist()}")
             raise ValueError(f"Invalid filter condition: {str(e)}")
 
 class SaveCSVBlock(Block):

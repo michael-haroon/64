@@ -17,6 +17,23 @@ export interface IntermediateResult {
   sample_data: Record<string, any>[];
 }
 
+export interface JobStepDetail {
+  id: string;
+  step_index: number;
+  block_type: string;
+  block_name: string;
+  parameters?: Record<string, any>;
+  status: string;
+  message?: string;
+  started_at?: string;
+  completed_at?: string;
+  row_count?: number;
+  columns?: string[];
+  sample_data?: Record<string, any>[];
+  csv_preview?: string;
+  error?: string;
+}
+
 export interface JobResponse {
   job_id: string;
   status: 'pending' | 'running' | 'completed' | 'failed';
@@ -28,6 +45,7 @@ export interface JobResponse {
   error?: string;
   result_path?: string;
   intermediate_results?: IntermediateResult[];
+  steps?: JobStepDetail[];
   created_at?: string;
   started_at?: string;
   completed_at?: string;

@@ -201,9 +201,11 @@ export default function WorkflowBuilder() {
       return 'Workflow can only contain one Read CSV block'
     }
 
-    // Check if read_csv is the first block
-    if (nodes[0]?.data?.type !== 'read_csv') {
-      return 'Workflow must start with a Read CSV block'
+    // Check if read_csv block has no incoming edges (making it the start)
+    const readCsvNode = readCsvNodes[0]
+    const hasIncomingEdges = edges.some(edge => edge.target === readCsvNode.id)
+    if (hasIncomingEdges) {
+      return 'Read CSV block must be the starting block (no incoming connections)'
     }
 
     // Check if nodes are connected
@@ -225,9 +227,25 @@ export default function WorkflowBuilder() {
     // Validate parameters
     for (const node of nodes) {
       const schema = node.data.parameterSchema || {}
+      
+      // Create a copy of parameters with defaults for validation
+      const paramsWithDefaults = { ...node.data.parameters }
+      
+      // Set default values for specific block types
+      if (node.data.type === 'find_email' && !paramsWithDefaults.mode) {
+        paramsWithDefaults.mode = 'PROFESSIONAL'
+      }
+      
       for (const [key, param] of Object.entries(schema)) {
-        if ((param as any).required && !node.data.parameters[key]) {
-          return `Block "${node.data.label}" is missing required parameter: ${key}`
+        const value = paramsWithDefaults[key]
+        if ((param as any).required) {
+          // Check if parameter is missing, empty, null, or undefined
+          if (value === null || value === undefined || 
+              (typeof value === 'string' && value.trim() === '') ||
+              (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) ||
+              (Array.isArray(value) && value.length === 0)) {
+            return `Block "${node.data.label}" is missing required parameter: ${key}`
+          }
         }
       }
     }
@@ -301,12 +319,18 @@ export default function WorkflowBuilder() {
     const order: string[] = []
     const visited = new Set<string>()
     const outgoingEdges = new Map<string, string[]>()
+    const incomingEdges = new Map<string, string[]>()
     
     edges.forEach((edge) => {
       if (!outgoingEdges.has(edge.source)) {
         outgoingEdges.set(edge.source, [])
       }
       outgoingEdges.get(edge.source)!.push(edge.target)
+      
+      if (!incomingEdges.has(edge.target)) {
+        incomingEdges.set(edge.target, [])
+      }
+      incomingEdges.get(edge.target)!.push(edge.source)
     })
 
     const dfs = (nodeId: string) => {
@@ -322,9 +346,34 @@ export default function WorkflowBuilder() {
 
     dfs(startNode.id)
 
-    // Check if all nodes are included
-    if (visited.size !== nodes.length) {
+    // Check if we have at least the read_csv node
+    if (visited.size === 0) {
       return null
+    }
+
+    // Check for cycles in the visited nodes
+    const hasCycle = (nodeId: string, visiting: Set<string>, visited: Set<string>): boolean => {
+      if (visiting.has(nodeId)) return true
+      if (visited.has(nodeId)) return false
+      
+      visiting.add(nodeId)
+      visited.add(nodeId)
+      
+      const targets = outgoingEdges.get(nodeId) || []
+      for (const target of targets) {
+        if (hasCycle(target, new Set(visiting), visited)) {
+          return true
+        }
+      }
+      
+      return false
+    }
+    
+    const cycleVisited = new Set<string>()
+    for (const nodeId of order) {
+      if (hasCycle(nodeId, new Set<string>(), cycleVisited)) {
+        return null
+      }
     }
 
     return order
