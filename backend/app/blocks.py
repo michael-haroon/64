@@ -12,6 +12,7 @@ import aiohttp
 
 from .performance_monitor import perf_monitor
 from .telemetry import telemetry
+from .schemas import convert_enriched_data, schema_registry
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,91 @@ class ReadCSVBlock(Block):
     
     def __init__(self, parameters: Dict[str, Any]):
         super().__init__(BlockType.READ_CSV, parameters)
+        # Optional schema mapping for CSV columns
+        self.column_schemas = self.parameters.get("column_schemas", {})
+    
+    def register_column_schema(self, column_name: str, data_type: str, required: bool = False, 
+                             description: Optional[str] = None, validation_rules: Optional[Dict[str, Any]] = None):
+        """
+        Register a schema for a specific CSV column.
+        This allows users to specify how certain columns should be converted when reading CSV.
+        
+        Args:
+            column_name: Name of the CSV column
+            data_type: Data type ('string', 'integer', 'float', 'boolean', 'date', 'email', 'phone', 'url', 'json')
+            required: Whether the column is required
+            description: Optional description
+            validation_rules: Optional validation rules
+        """
+        from .schemas import register_custom_schema, DataType
+        
+        try:
+            dtype = DataType(data_type.lower())
+            register_custom_schema(column_name, dtype, required, description, validation_rules)
+            self.column_schemas[column_name] = {
+                'data_type': data_type,
+                'required': required,
+                'description': description,
+                'validation_rules': validation_rules
+            }
+            logger.info(f"Registered CSV column schema for '{column_name}' with type '{data_type}'")
+        except ValueError as e:
+            logger.error(f"Failed to register schema for column '{column_name}': {str(e)}")
+            raise ValueError(f"Invalid data type '{data_type}'. Must be one of: {[t.value for t in DataType]}")
+    
+    def _apply_column_schemas(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Apply schema conversion to DataFrame columns"""
+        if df.empty:
+            return df
+        
+        # Register schemas from column_schemas parameter
+        if self.column_schemas:
+            for column_name, schema_config in self.column_schemas.items():
+                if column_name in df.columns:
+                    self.register_column_schema(
+                        column_name=column_name,
+                        data_type=schema_config['data_type'],
+                        required=schema_config.get('required', False),
+                        description=schema_config.get('description'),
+                        validation_rules=schema_config.get('validation_rules')
+                    )
+        
+        # Convert each column using schema registry
+        result_df = df.copy()
+        conversion_summary = {}
+        
+        for column in df.columns:
+            if column in result_df.columns:
+                # Convert column values using schema
+                converted_values = []
+                schema = schema_registry.get_schema(column)
+                
+                for value in df[column]:
+                    if pd.isna(value):
+                        converted_values.append(None)
+                    else:
+                        if schema:
+                            converted_value = schema.convert_value(value)
+                            converted_values.append(converted_value)
+                            
+                            # Track type changes
+                            if type(value) != type(converted_value):
+                                if column not in conversion_summary:
+                                    conversion_summary[column] = set()
+                                conversion_summary[column].add(f"{type(value).__name__} -> {type(converted_value).__name__}")
+                        else:
+                            converted_values.append(value)
+                
+                result_df[column] = converted_values
+        
+        # Log conversion summary
+        if conversion_summary:
+            summary_str = {}
+            for col, changes in conversion_summary.items():
+                summary_str[col] = ", ".join(changes)
+            logger.info(f"CSV column conversions: {summary_str}")
+        
+        return result_df
     
     @perf_monitor.time_async_function("read_csv")
     async def execute(self, df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
@@ -77,7 +163,13 @@ class ReadCSVBlock(Block):
 
         if df.empty:
             raise ValueError("Read CSV, but CSV is empty")
+        
         logger.info(f"Read file!\n Resolved path: {resolved_path}\n Original path: {file_path}")
+        
+        # Apply schema conversion to standardize data
+        df = self._apply_column_schemas(df)
+        
+        logger.info(f"Applied schema conversion to CSV data. Final shape: {df.shape}")
         return df
 
 class EnrichLeadBlock(Block):
@@ -89,6 +181,29 @@ class EnrichLeadBlock(Block):
         self.api_base_url = os.getenv("SIXTYFOUR_API_BASE_URL", "https://api.sixtyfour.ai")
         # struct defines what fields to collect - can be a dict or list of field descriptions
         self.struct = self.parameters.get("struct", {})
+    
+    def register_field_schema(self, field_name: str, data_type: str, required: bool = False, 
+                             description: Optional[str] = None, validation_rules: Optional[Dict[str, Any]] = None):
+        """
+        Register a custom schema for a specific field.
+        This allows users to specify how certain fields should be converted.
+        
+        Args:
+            field_name: Name of the field
+            data_type: Data type ('string', 'integer', 'float', 'boolean', 'date', 'email', 'phone', 'url', 'json')
+            required: Whether the field is required
+            description: Optional description
+            validation_rules: Optional validation rules
+        """
+        from .schemas import register_custom_schema, DataType
+        
+        try:
+            dtype = DataType(data_type.lower())
+            register_custom_schema(field_name, dtype, required, description, validation_rules)
+            logger.info(f"Registered custom schema for field '{field_name}' with type '{data_type}'")
+        except ValueError as e:
+            logger.error(f"Failed to register schema for field '{field_name}': {str(e)}")
+            raise ValueError(f"Invalid data type '{data_type}'. Must be one of: {[t.value for t in DataType]}")
     
     def _build_lead_info(self, row: pd.Series) -> Dict[str, Any]:
         """
@@ -105,14 +220,63 @@ class EnrichLeadBlock(Block):
         return lead
     
     def _build_struct(self) -> Dict[str, Any]:
-        """Build struct object for API request"""
+        """Build struct object for API request and register schemas"""
         # If struct is provided as a dict, use it directly
         if isinstance(self.struct, dict) and self.struct:
             logger.info(f'Using user-given struct: {self.struct}')
+            
+            # Register schemas for fields in struct based on field names and descriptions
+            self._register_schemas_from_struct(self.struct)
+            
             return self.struct
         
         # Raise error if no struct provided
         raise ValueError("struct parameter is required for Enrich Lead block")
+    
+    def _register_schemas_from_struct(self, struct: Dict[str, Any]):
+        """Register schemas for fields based on struct field names and descriptions"""
+        from .schemas import DataType
+        
+        for field_name, description in struct.items():
+            # Try to infer data type from field name and description
+            if isinstance(description, str):
+                desc_lower = description.lower()
+                
+                # Age-related fields
+                if any(word in field_name.lower() for word in ['age', 'years', 'old']) or any(word in desc_lower for word in ['age', 'years', 'old']):
+                    self.register_field_schema(field_name, DataType.INTEGER, False, description)
+                
+                # Email fields
+                elif 'email' in field_name.lower() or 'email' in desc_lower:
+                    self.register_field_schema(field_name, DataType.EMAIL, False, description)
+                
+                # Phone fields
+                elif any(word in field_name.lower() for word in ['phone', 'mobile', 'cell']) or any(word in desc_lower for word in ['phone', 'mobile', 'cell']):
+                    self.register_field_schema(field_name, DataType.PHONE, False, description)
+                
+                # URL fields
+                elif any(word in field_name.lower() for word in ['url', 'website', 'linkedin', 'twitter']) or any(word in desc_lower for word in ['url', 'website', 'linkedin', 'twitter']):
+                    self.register_field_schema(field_name, DataType.URL, False, description)
+                
+                # Number/count fields
+                elif any(word in field_name.lower() for word in ['count', 'number', 'total', 'employees', 'revenue', 'salary']) or any(word in desc_lower for word in ['number', 'count', 'how many']):
+                    self.register_field_schema(field_name, DataType.INTEGER, False, description)
+                
+                # Boolean fields
+                elif any(word in field_name.lower() for word in ['active', 'verified', 'confirmed', 'enabled']) or any(word in desc_lower for word in ['is', 'has', 'whether']):
+                    self.register_field_schema(field_name, DataType.BOOLEAN, False, description)
+                
+                # Score/percentage fields
+                elif any(word in field_name.lower() for word in ['score', 'percentage', 'rate', 'confidence']) or any(word in desc_lower for word in ['score', 'percentage', 'confidence']):
+                    self.register_field_schema(field_name, DataType.FLOAT, False, description)
+                
+                # Date fields
+                elif any(word in field_name.lower() for word in ['date', 'time', 'created', 'updated', 'founded']) or any(word in desc_lower for word in ['date', 'time', 'when']):
+                    self.register_field_schema(field_name, DataType.DATE, False, description)
+                
+                # Default to string
+                else:
+                    self.register_field_schema(field_name, DataType.STRING, False, description)
     
     @perf_monitor.time_async_function("enrich_single_lead")
     async def enrich_single_lead(self, session: aiohttp.ClientSession, row: pd.Series) -> Dict[str, Any]:
@@ -296,25 +460,48 @@ class EnrichLeadBlock(Block):
             # Merge results back into dataframe
             for idx, result in enumerate(results):
                 if "error" not in result:
-                    # Extract structured_data from response
-                    structured_data = result.get("structured_data", {})
+                    # Apply schema conversion to the entire result
+                    converted_result = convert_enriched_data(result)
                     
-                    # Add each field from structured_data to the dataframe
+                    # Extract structured_data from converted response
+                    structured_data = converted_result.get("structured_data", {})
+                    
+                    # Log conversion summary for debugging
+                    conversion_summary = {}
+                    for key, value in structured_data.items():
+                        original_type = type(result.get("structured_data", {}).get(key, "N/A")).__name__
+                        converted_type = type(value).__name__
+                        if original_type != converted_type:
+                            conversion_summary[key] = f"{original_type} -> {converted_type}"
+                    
+                    if conversion_summary:
+                        logger.info(f"Schema conversions for row {idx}: {conversion_summary}")
+                    
+                    # Add each field from structured_data to the dataframe with proper types
                     for key, value in structured_data.items():
                         if key not in result_df.columns:
                             result_df[key] = None
-                        result_df.at[df.index[idx], key] = str(value) if value is not None else None
+                        # Store value with proper data type, not forced to string
+                        result_df.at[df.index[idx], key] = value if value is not None else None
                     
                     # Also store notes and confidence_score if available
-                    if "notes" in result:
+                    if "notes" in converted_result:
                         if "enriched_notes" not in result_df.columns:
                             result_df["enriched_notes"] = None
-                        result_df.at[df.index[idx], "enriched_notes"] = str(result["notes"])
+                        result_df.at[df.index[idx], "enriched_notes"] = str(converted_result["notes"])
                     
-                    if "confidence_score" in result:
+                    if "confidence_score" in converted_result:
                         if "enriched_confidence_score" not in result_df.columns:
                             result_df["enriched_confidence_score"] = None
-                        result_df.at[df.index[idx], "enriched_confidence_score"] = str(result["confidence_score"])
+                        # Try to preserve numeric type for confidence scores
+                        confidence_value = converted_result["confidence_score"]
+                        try:
+                            # If it's a string that looks like a number, convert it
+                            if isinstance(confidence_value, str) and confidence_value.replace('.', '').isdigit():
+                                confidence_value = float(confidence_value)
+                        except (ValueError, AttributeError):
+                            pass
+                        result_df.at[df.index[idx], "enriched_confidence_score"] = confidence_value
                 else:
                     # Store error in a column
                     if "enrich_error" not in result_df.columns:

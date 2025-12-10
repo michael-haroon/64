@@ -239,7 +239,8 @@ async def get_blocks():
                 "name": "Read CSV",
                 "description": "Load a CSV file into the workflow",
                 "parameters": {
-                    "file_path": {"type": "string", "required": True, "description": "CSV file (eg. data.csv). It MUST contain a 'name' column!\n\nWe use the path `sixtyfour/data' on the host to map to the container."}
+                    "file_path": {"type": "string", "required": True, "description": "CSV file (eg. data.csv). It MUST contain a 'name' column!\n\nWe use the path `sixtyfour/data' on the host to map to the container."},
+                    "column_schemas": {"type": "object", "required": False, "description": "Optional schema mapping for CSV columns (e.g., {\"age\": {\"data_type\": \"integer\", \"description\": \"Person's age\"}}). Supported types: string, integer, float, boolean, date, email, phone, url, json"}
                 }
             },
             {
@@ -264,7 +265,7 @@ async def get_blocks():
                 "name": "Filter",
                 "description": "Filter rows based on conditions",
                 "parameters": {
-                    "condition": {"type": "string", "required": True, "description": "Filter condition using pandas.DataFrame boolean filtering (e.g., \"df['name'].str.contains('64')\" or \"df['age'] > 5\")."}
+                    "condition": {"type": "string", "required": True, "description": "Filter condition using pandas.DataFrame boolean filtering (e.g., \"df['name'].str.contains('64')\" or \"df['age'] > 5\").\n\n Note: Filter for STRINGS when filtering newly added columns from a Sixtyfour API call."}
                 }
             },
             {

@@ -103,5 +103,32 @@ class TelemetryManager:
                 perf_monitor.timings.setdefault(operation, []).append(duration_ms)
         except ImportError:
             pass
+    
+    def add_traceparent_to_headers(self, headers: Dict[str, str]) -> Dict[str, str]:
+        """Add traceparent header to HTTP headers for distributed tracing"""
+        try:
+            # Get current span context
+            current_span = trace.get_current_span()
+            if current_span and current_span.is_recording():
+                # Get trace context
+                span_context = current_span.get_span_context()
+                if span_context.is_valid:
+                    # Create traceparent header
+                    trace_id = format(span_context.trace_id, '032x')
+                    span_id = format(span_context.span_id, '016x')
+                    trace_flags = format(span_context.trace_flags, '02x')
+                    traceparent = f"00-{trace_id}-{span_id}-{trace_flags}"
+                    
+                    # Add to headers
+                    headers_with_trace = headers.copy()
+                    headers_with_trace['traceparent'] = traceparent
+                    return headers_with_trace
+            
+            # Return original headers if no active span
+            return headers.copy()
+            
+        except Exception as e:
+            logger.warning(f"Failed to add traceparent header: {e}")
+            return headers.copy()
 
 telemetry = TelemetryManager()
