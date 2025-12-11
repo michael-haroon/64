@@ -114,22 +114,6 @@ class ApiClient {
     return this.request('/api/jobs')
   }
 
-  getJobResultUrl(jobId: string): string {
-    return `${this.baseUrl}/api/jobs/${jobId}/result`
-  }
-
-  async downloadJobResult(jobId: string): Promise<Blob> {
-    const url = `${this.baseUrl}/api/jobs/${jobId}/result`
-    const response = await fetch(url)
-    
-    if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(`API Error: ${response.status} - ${errorText}`)
-    }
-
-    return response.blob()
-  }
-
   async cancelJob(jobId: string): Promise<{ message: string; job_id: string }> {
     return this.request(`/api/jobs/${jobId}`, {
       method: 'DELETE',

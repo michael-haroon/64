@@ -208,9 +208,23 @@ export default function WorkflowBuilder() {
       return 'Read CSV block must be the starting block (no incoming connections)'
     }
 
-    // Check if nodes are connected
-    // do they really tho? What if one workflow had two streams of csv to then be joined and filtered?
-    // For the sake of simplicity, it must be connected
+    // Check if there's exactly one save_csv block
+    const saveCsvNodes = nodes.filter((n) => n.data.type === 'save_csv')
+    if (saveCsvNodes.length === 0) {
+      return 'Workflow must end with a Save CSV block'
+    }
+    if (saveCsvNodes.length > 1) {
+      return 'Workflow can only contain one Save CSV block'
+    }
+
+    // Check if save_csv block has no outgoing edges (making it the end)
+    const saveCsvNode = saveCsvNodes[0]
+    const hasOutgoingEdges = edges.some(edge => edge.source === saveCsvNode.id)
+    if (hasOutgoingEdges) {
+      return 'Save CSV block must be the ending block (no outgoing connections)'
+    }
+
+    // Check if all nodes are connected in a single workflow graph
     const nodeIds = new Set(nodes.map((n) => n.id))
     const connectedNodes = new Set<string>()
     edges.forEach((edge) => {
@@ -218,10 +232,43 @@ export default function WorkflowBuilder() {
       connectedNodes.add(edge.target)
     })
 
-    // All nodes should be connected (except isolated read_csv)
-    const isolatedNodes = Array.from(nodeIds).filter((id) => !connectedNodes.has(id))
-    if (isolatedNodes.length > 1) {
-      return 'All blocks must be connected in a single workflow'
+    // Build adjacency list to find connected components
+    const adjacencyList = new Map<string, string[]>()
+    nodes.forEach(node => {
+      adjacencyList.set(node.id, [])
+    })
+    edges.forEach(edge => {
+      adjacencyList.get(edge.source)?.push(edge.target)
+      adjacencyList.get(edge.target)?.push(edge.source)
+    })
+
+    // Find all connected components using BFS
+    const visited = new Set<string>()
+    const connectedComponents: string[][] = []
+    
+    const bfs = (startNode: string, component: string[]) => {
+      visited.add(startNode)
+      component.push(startNode)
+      
+      const neighbors = adjacencyList.get(startNode) || []
+      for (const neighbor of neighbors) {
+        if (!visited.has(neighbor)) {
+          bfs(neighbor, component)
+        }
+      }
+    }
+    
+    for (const nodeId of nodes.map(n => n.id)) {
+      if (!visited.has(nodeId)) {
+        const component: string[] = []
+        bfs(nodeId, component)
+        connectedComponents.push(component)
+      }
+    }
+    
+    // If there's more than one connected component, there are disconnected workflows
+    if (connectedComponents.length > 1) {
+      return `Workflow contains disconnected components. All blocks must be connected in a single workflow. Found ${connectedComponents.length} separate workflow graphs.`
     }
 
     // Validate parameters

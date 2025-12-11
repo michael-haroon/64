@@ -313,6 +313,17 @@ async def execute_workflow(request: Request, workflow_request: WorkflowRequest):
         try:
             job_id = str(uuid.uuid4())
             
+            # Validate that workflow ends with save_csv block
+            if not workflow_request.blocks:
+                raise HTTPException(status_code=400, detail="Workflow must contain at least one block")
+            
+            last_block = workflow_request.blocks[-1]
+            if last_block.get("type") != BlockType.SAVE_CSV:
+                raise HTTPException(
+                    status_code=400, 
+                    detail="Workflow must end with a Save CSV block. Please add a Save CSV block as the final step in your workflow."
+                )
+            
             # Submit workflow to Celery
             task = execute_workflow_task.delay(
                 job_id=job_id,
@@ -500,23 +511,6 @@ async def get_job_status(job_id: str, request: Request, db: Session = Depends(ge
         )
     else:
         raise HTTPException(status_code=404, detail="Job not found")
-
-@app.get("/api/jobs/{job_id}/result")
-@job_monitoring_rate_limit("100/minute")
-async def get_job_result(job_id: str, request: Request):
-    """Download the result CSV file"""
-    job = engine.get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    
-    if not job.result_path or not os.path.exists(job.result_path):
-        raise HTTPException(status_code=404, detail="Result file not found")
-    
-    return FileResponse(
-        job.result_path,
-        media_type="text/csv",
-        filename=os.path.basename(job.result_path)
-    )
 
 @app.delete("/api/jobs/{job_id}")
 @workflow_rate_limit("10/minute")

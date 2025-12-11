@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { api, JobResponse } from '@/lib/api'
-import { RefreshCw, Download, CheckCircle, XCircle, Clock, Loader, X } from 'lucide-react'
+import { RefreshCw, CheckCircle, XCircle, Clock, Loader, X } from 'lucide-react'
 
 // Helper function to format duration
 const formatDuration = (ms: number): string => {
@@ -386,7 +386,7 @@ export default function JobMonitor() {
             </div>
 
             <div className="flex-1 p-6 overflow-y-auto">
-              {/* Final Results - Show prominently when completed */}
+              {/* Final Results Location - Show prominently when completed */}
               {selectedJob.status === 'completed' && (
                 <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg">
                   <div className="flex items-center justify-between mb-2">
@@ -395,14 +395,12 @@ export default function JobMonitor() {
                   </div>
                   {selectedJob.result_path && (
                     <div className="mt-3">
-                      <a
-                        href={api.getJobResultUrl(selectedJob.job_id)}
-                        download
-                        className="inline-flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 transition-colors"
-                      >
-                        <Download size={16} />
-                        Download Result CSV
-                      </a>
+                      <div className="text-sm text-green-800">
+                        <strong>Results saved to:</strong> <code className="bg-green-100 px-2 py-1 rounded">{selectedJob.result_path}</code>
+                      </div>
+                      <div className="text-xs text-green-600 mt-2">
+                        The final CSV file has been saved at the location above. You can find it in the data directory.
+                      </div>
                     </div>
                   )}
                   {selectedJob.intermediate_results && selectedJob.intermediate_results.length > 0 && (
