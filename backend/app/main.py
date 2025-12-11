@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -18,6 +18,7 @@ from app.models import Job, JobStep
 from app.performance_monitor import perf_monitor
 from app.performance_analysis import performance_analyzer
 from app.telemetry import telemetry
+from app.rate_limiter import setup_rate_limiting, workflow_rate_limit, api_rate_limit, job_monitoring_rate_limit
 from sqlalchemy.orm import Session
 
 load_dotenv()
@@ -41,6 +42,9 @@ app = FastAPI(title="Sixtyfour Workflow Engine")
 
 # Initialize workflow engine
 engine = WorkflowEngine()
+
+# Setup rate limiting
+setup_rate_limiting(app)
 
 # Initialize database on startup
 @app.on_event("startup")
@@ -99,7 +103,8 @@ async def root():
     return {"message": "Sixtyfour Workflow Engine API"}
 
 @app.get("/api/real-performance-test")
-async def real_performance_test():
+@api_rate_limit("10/minute")
+async def real_performance_test(request: Request):
     """Run REAL workflow to prove code efficiency vs API bottleneck"""
     import pandas as pd
     from app.blocks import BlockType, create_block
@@ -161,7 +166,8 @@ async def real_performance_test():
             os.unlink(output_path)
 
 @app.get("/api/performance-test")
-async def test_performance():
+@api_rate_limit("10/minute")
+async def test_performance(request: Request):
     """Test endpoint using real backend workflows"""
     import pandas as pd
     from app.blocks import BlockType
@@ -199,12 +205,14 @@ async def test_performance():
     }
 
 @app.get("/api/performance-analysis")
-async def get_performance_analysis():
+@api_rate_limit("20/minute")
+async def get_performance_analysis(request: Request):
     """Get comprehensive performance analysis proving code efficiency"""
     return performance_analyzer.get_efficiency_proof()
 
 @app.get("/api/full-stack-performance")
-async def get_full_stack_performance():
+@api_rate_limit("20/minute")
+async def get_full_stack_performance(request: Request):
     """Analyze full app performance including frontend estimate"""
     return {
         "backend_analysis": performance_analyzer.get_efficiency_proof(),
@@ -222,7 +230,8 @@ async def get_full_stack_performance():
     }
 
 @app.get("/api/performance-stats")
-async def get_performance_stats():
+@api_rate_limit("30/minute")
+async def get_performance_stats(request: Request):
     """Get performance statistics to compare code vs API performance"""
     return {
         "performance_stats": perf_monitor.get_stats(),
@@ -230,7 +239,8 @@ async def get_performance_stats():
     }
 
 @app.get("/api/blocks")
-async def get_blocks():
+@api_rate_limit("60/minute")
+async def get_blocks(request: Request):
     """Get available block types and their schemas"""
     return {
         "blocks": [
@@ -290,26 +300,24 @@ async def get_blocks():
     }
 
 @app.post("/api/workflows/execute", response_model=JobResponse)
-async def execute_workflow(request: WorkflowRequest):
+@workflow_rate_limit("5/minute")
+async def execute_workflow(request: Request, workflow_request: WorkflowRequest):
     """Execute a workflow with comprehensive performance tracking"""
     async with telemetry.trace_async("workflow.execute", {
-        "workflow.name": request.name,
-        "workflow.blocks_count": len(request.blocks),
-        "workflow.block_types": [block.get("type") for block in request.blocks]
+        "workflow.name": workflow_request.name,
+        "workflow.blocks_count": len(workflow_request.blocks),
+        "workflow.block_types": [block.get("type") for block in workflow_request.blocks]
     }) as span:
         start_time_ns = time.perf_counter_ns()
         
         try:
             job_id = str(uuid.uuid4())
             
-            # Track submission timing
-            submission_time_us = (time.perf_counter_ns() - start_time_ns) / 1000
-            
-            # Submit to Celery instead of BackgroundTasks
+            # Submit workflow to Celery
             task = execute_workflow_task.delay(
                 job_id=job_id,
-                blocks=request.blocks,
-                name=request.name
+                blocks=workflow_request.blocks,
+                name=workflow_request.name
             )
             
             total_time_us = (time.perf_counter_ns() - start_time_ns) / 1000
@@ -319,10 +327,10 @@ async def execute_workflow(request: WorkflowRequest):
                 operation="workflow_submit",
                 duration_us=total_time_us,
                 additional_attrs={
-                    "submission_time_us": submission_time_us,
-                    "celery_submit_time_us": (total_time_us - submission_time_us),
+                    "submission_time_us": total_time_us,
+                    "celery_submit_time_us": 0,
                     "job_id": job_id,
-                    "blocks_count": len(request.blocks)
+                    "blocks_count": len(workflow_request.blocks)
                 }
             )
             
@@ -332,8 +340,8 @@ async def execute_workflow(request: WorkflowRequest):
                 progress=0.0,
                 current_block=None,
                 current_block_index=None,
-                total_blocks=len(request.blocks),
-                blocks=request.blocks,
+                total_blocks=len(workflow_request.blocks),
+                blocks=workflow_request.blocks,
                 intermediate_results=None,
                 created_at=None,
                 started_at=None,
@@ -346,7 +354,8 @@ async def execute_workflow(request: WorkflowRequest):
             raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/api/jobs/{job_id}", response_model=JobResponse)
-async def get_job_status(job_id: str, db: Session = Depends(get_db)):
+@job_monitoring_rate_limit("200/minute")
+async def get_job_status(job_id: str, request: Request, db: Session = Depends(get_db)):
     """Get job status and progress from Celery with detailed step information"""
     # Get Celery task status
     task = execute_workflow_task.AsyncResult(job_id)
@@ -493,7 +502,8 @@ async def get_job_status(job_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Job not found")
 
 @app.get("/api/jobs/{job_id}/result")
-async def get_job_result(job_id: str):
+@job_monitoring_rate_limit("100/minute")
+async def get_job_result(job_id: str, request: Request):
     """Download the result CSV file"""
     job = engine.get_job(job_id)
     if not job:
@@ -509,7 +519,8 @@ async def get_job_result(job_id: str):
     )
 
 @app.delete("/api/jobs/{job_id}")
-async def cancel_job(job_id: str, db: Session = Depends(get_db)):
+@workflow_rate_limit("10/minute")
+async def cancel_job(job_id: str, request: Request, db: Session = Depends(get_db)):
     """Cancel a running job"""
     try:
         # Get the Celery task
@@ -537,7 +548,8 @@ async def cancel_job(job_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=f"Failed to cancel job: {str(e)}")
 
 @app.get("/api/jobs")
-async def list_jobs(db: Session = Depends(get_db)):
+@job_monitoring_rate_limit("150/minute")
+async def list_jobs(request: Request, db: Session = Depends(get_db)):
     """List all jobs from database with their current status"""
     jobs = db.query(Job).order_by(Job.created_at.desc()).all()
     

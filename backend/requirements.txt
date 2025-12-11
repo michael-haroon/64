@@ -15,6 +15,7 @@ psutil==5.9.6
 pytest==8.3.4
 pytest-asyncio==0.22.0
 httpx==0.25.2
+slowapi==0.1.9
 
 # OpenTelemetry dependencies
 opentelemetry-api
