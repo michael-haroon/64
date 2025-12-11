@@ -268,7 +268,11 @@ export default function JobMonitor() {
                   <div className="flex items-center gap-2">
                     <div className="flex-1 bg-gray-200 rounded-full h-2">
                       <div
-                        className="bg-blue-600 h-2 rounded-full transition-all"
+                        className={`h-2 rounded-full transition-all ${
+                          job.status === 'failed' || job.status === 'failure' 
+                            ? 'bg-red-600' 
+                            : 'bg-blue-600'
+                        }`}
                         style={{ width: `${job.progress}%` }}
                       />
                     </div>
@@ -349,7 +353,11 @@ export default function JobMonitor() {
                   <div className="flex items-center gap-2">
                     <div className="flex-1 bg-gray-200 rounded-full h-2">
                       <div
-                        className="bg-blue-600 h-2 rounded-full transition-all"
+                        className={`h-2 rounded-full transition-all ${
+                          selectedJob.status === 'failed' || selectedJob.status === 'failure' 
+                            ? 'bg-red-600' 
+                            : 'bg-blue-600'
+                        }`}
                         style={{ width: `${selectedJob.progress}%` }}
                       />
                     </div>

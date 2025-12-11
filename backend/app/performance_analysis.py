@@ -5,6 +5,7 @@ Proves code efficiency vs Sixtyfour API bottleneck
 
 import time
 import asyncio
+import os
 import pandas as pd
 from typing import Dict, List, Any
 from dataclasses import dataclass
@@ -165,7 +166,7 @@ class PerformanceAnalyzer:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             for i, test_row in enumerate(test_data[:3]):  # Test with 3 real calls
                 try:
-                    url = "https://api.sixtyfour.ai/v1/enrich"
+                    url = f"{os.getenv('SIXTYFOUR_API_BASE_URL', 'https://api.sixtyfour.ai')}/v1/enrich"
                     payload = {
                         "struct": {"name": "Full name", "email": "Email address"},
                         "lead": test_row

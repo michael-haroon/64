@@ -3,6 +3,7 @@
 Simple test script to verify rate limiting is working
 """
 import asyncio
+import os
 import aiohttp
 import time
 from typing import List
@@ -33,7 +34,7 @@ async def test_rate_limit_endpoint(session: aiohttp.ClientSession, url: str, req
 
 async def main():
     """Main test function"""
-    base_url = "http://localhost:8000"
+    base_url = os.getenv("BACKEND_URL", "http://localhost:8000")
     
     print("Testing rate limiting implementation...")
     print("=" * 50)
@@ -74,7 +75,7 @@ async def main():
 
 if __name__ == "__main__":
     print("Rate Limiting Test Script")
-    print("Make sure the backend is running on http://localhost:8000")
+    print(f"Make sure the backend is running on {os.getenv('BACKEND_URL', 'http://localhost:8000')}")
     print("Press Ctrl+C to exit\n")
     
     try:

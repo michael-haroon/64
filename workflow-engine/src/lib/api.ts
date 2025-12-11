@@ -68,7 +68,7 @@ class ApiClient {
 
   constructor() {
     // Use relative URLs since we're proxying through Next.js API routes
-    this.baseUrl = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000'
+    this.baseUrl = process.env.NODE_ENV === 'production' ? '' : process.env.WORKFLOW_ENGINE_BASE_URL || 'http://localhost:3000'
   }
 
   private async request<T>(endpoint: string, options?: RequestInit): Promise<T> {

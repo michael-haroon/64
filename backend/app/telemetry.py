@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import Dict, Any
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
@@ -16,7 +17,7 @@ class TelemetryManager:
         self._initialized = False
         self._tracer = None
         
-    def initialize(self, service_name: str = "sixtyfour-backend", otlp_endpoint: str = "http://jaeger:4317"):
+    def initialize(self, service_name: str = "sixtyfour-backend", otlp_endpoint: str = os.getenv("JAEGER_ENDPOINT", "http://jaeger:4317")):
         """Initialize OpenTelemetry tracing"""
         if self._initialized:
             return

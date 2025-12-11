@@ -8,7 +8,7 @@ export async function GET(
     const { job_id } = await params;
     
     // Proxy to the FastAPI backend
-    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/jobs/${job_id}/result`);
+    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/jobs/${job_id}/result`);
 
     if (!response.ok) {
       if (response.status === 404) {

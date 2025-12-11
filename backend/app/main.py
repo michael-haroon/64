@@ -28,13 +28,13 @@ telemetry.initialize()
 
 app = FastAPI(title="Sixtyfour Workflow Engine")
 
-# NOTE: This is no longer needed because of our routing structure!
+# NOTE: This might be no longer needed because of our routing structure!
 # React component (browser) -> client proxy/SDK (lib/api.ts) -> Next.js server (app/api.../route.ts) -> FastAPI server (backend)
 ##############################################################################################################################################
 # # CORS middleware for frontend
 # app.add_middleware(
 #     CORSMiddleware,
-#     allow_origins=["http://localhost:3000", "http://localhost:5173"],
+#     allow_origins=[os.getenv("FRONTEND_URL", "http://localhost:3000"), os.getenv("FRONTEND_DEV_URL", "http://localhost:5173")],
 #     allow_credentials=True,
 #     allow_methods=["*"],
 #     allow_headers=["*"],
@@ -249,7 +249,7 @@ async def get_blocks(request: Request):
                 "name": "Read CSV",
                 "description": "Load a CSV file into the workflow",
                 "parameters": {
-                    "file_path": {"type": "string", "required": True, "description": "CSV file (eg. data.csv). It MUST contain a 'name' column!\n\nWe use the path `sixtyfour/data' on the host to map to the container."},
+                    "file_path": {"type": "string", "required": True, "description": "CSV file (eg. data.csv or 'Take Home Sample Data - Sheet1.csv'). It MUST contain a 'name' column!\n\nWe use the path `sixtyfour/data' on the host to map to the container."},
                     "column_schemas": {"type": "object", "required": False, "description": "Optional schema mapping for CSV columns (e.g., {\"age\": {\"data_type\": \"integer\", \"description\": \"Person's age\"}}). Supported types: string, integer, float, boolean, date, email, phone, url, json"}
                 }
             },
@@ -537,7 +537,7 @@ async def cancel_job(job_id: str, request: Request, db: Session = Depends(get_db
                 job.status = 'FAILURE'
                 job.failed_at = datetime.utcnow()
                 job.error = "Job was cancelled by user"
-                job.progress = 0.0
+                # Keep current progress instead of resetting to 0
                 db.commit()
             
             return {"message": "Job cancelled successfully", "job_id": job_id}
