@@ -224,6 +224,22 @@ export default function WorkflowBuilder() {
       return 'Save CSV block must be the ending block (no outgoing connections)'
     }
 
+    // Check for tree structures (nodes with multiple outgoing edges)
+    const outgoingEdgesCount = new Map<string, number>()
+    edges.forEach(edge => {
+      outgoingEdgesCount.set(edge.source, (outgoingEdgesCount.get(edge.source) || 0) + 1)
+    })
+    
+    // Find any node with multiple children (tree structure)
+    for (const [nodeId, count] of outgoingEdgesCount.entries()) {
+      if (count > 1) {
+        const node = nodes.find(n => n.id === nodeId)
+        const nodeType = node?.data.type || 'unknown'
+        const nodeTypeName = nodeType.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())
+        return `Tree structures are not supported. The "${nodeTypeName}" block has ${count} outgoing connections, which creates a branching workflow. Workflows must be linear sequences (e.g., Read CSV → Filter → Save CSV). Please arrange your blocks in a straight line without branching.`
+      }
+    }
+
     // Check if all nodes are connected in a single workflow graph
     const nodeIds = new Set(nodes.map((n) => n.id))
     const connectedNodes = new Set<string>()

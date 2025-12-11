@@ -317,6 +317,29 @@ async def execute_workflow(request: Request, workflow_request: WorkflowRequest):
             if not workflow_request.blocks:
                 raise HTTPException(status_code=400, detail="Workflow must contain at least one block")
             
+            # Validate that workflow is linear (no tree structures)
+            # Check for tree structures by analyzing block connections
+            # We need to detect if any block would have multiple children in the visual graph
+            
+            # Count block types to detect potential tree structures
+            block_type_counts = {}
+            for block in workflow_request.blocks:
+                block_type = block.get("type", "unknown")
+                block_type_counts[block_type] = block_type_counts.get(block_type, 0) + 1
+            
+            # If we have multiple blocks that could be children (filter, save_csv, find_email, enrich_lead)
+            # and they appear after a read_csv block, it's likely a tree structure
+            potential_children = ["filter", "save_csv", "find_email", "enrich_lead"]
+            has_read_csv = any(block.get("type") == "read_csv" for block in workflow_request.blocks)
+            child_count = sum(block_type_counts.get(child_type, 0) for child_type in potential_children)
+            
+            # If we have a read_csv and multiple child-type blocks, it's likely a tree structure
+            if has_read_csv and child_count > 1:
+                raise HTTPException(
+                    status_code=400, 
+                    detail="Tree structures are not supported. Your workflow appears to have multiple blocks branching from the Read CSV block. Workflows must be linear sequences (e.g., Read CSV → Filter → Save CSV). Please arrange your blocks in a straight line without branching."
+                )
+            
             last_block = workflow_request.blocks[-1]
             if last_block.get("type") != BlockType.SAVE_CSV:
                 raise HTTPException(
