@@ -2,6 +2,13 @@
 
 A simplified replica of Sixtyfour's Workflow Engine with both frontend and backend. This application allows users to configure and execute workflows made up of modular blocks for data processing and lead enrichment.
 
+## Key Notes for Latest Version
+
+- **Fast backend, slow API** - Demonstrates time spent on our end vs API latency
+- **Docker-only execution** - Backend pathing assumes Docker environment
+- **React-powered frontend** - Efficient state management with React Flow
+- **Decoupled workflow execution** - Celery workers handle jobs independently from API
+
 ## Features
 
 - **Drag-and-Drop Workflow Builder**: Intuitive UI for building workflows visually
@@ -62,68 +69,17 @@ sixtyfour/
 ```bash
 docker compose down
 ```
-
-### Backend Setup
-
-1. Navigate to the backend directory:
+4. To rerun after first building:
 ```bash
-cd backend
+docker compose up
 ```
-
-2. Create a virtual environment (recommended):
-```bash
-conda create 64 python=3.11
-conda activate 64
-```
-
-3. Install dependencies:
-```bash
-conda install -r requirements.txt
-```
-
-4. Create a `.env` file in the `backend` directory:
-```bash
-cp .env.example .env
-```
-
-5. Edit `.env` and add your Sixtyfour API key:
-```
-SIXTYFOUR_API_KEY=your_api_key_here
-SIXTYFOUR_API_BASE_URL=https://api.sixtyfour.ai
-```
-
-6. Start the backend server:
-```bash
-uvicorn app.main:app --reload --port 8000
-```
-
-The backend API will be available at `http://localhost:8000`
-
-### Frontend Setup
-
-1. Navigate to the frontend directory:
-```bash
-cd frontend
-```
-
-2. Install dependencies:
-```bash
-npm install
-```
-
-3. Start the development server:
-```bash
-npm run dev
-```
-
-The frontend will be available at `http://localhost:3000`
 
 ## Usage
 
 ### Building a Workflow
 
 1. Open the Workflow Builder tab
-2. Click on blocks in the sidebar to add them to the canvas
+2. Click or drag on blocks in the sidebar to add them to the canvas
 3. Connect blocks by dragging from the output handle (bottom) of one block to the input handle (top) of another
 4. Click on a block to configure its parameters in the right panel
 5. Click "Execute Workflow" to run the workflow
@@ -136,8 +92,8 @@ Read CSV → Enrich Lead → Save CSV
 ```
 
 **Configuration:**
-- Read CSV: `file_path` = `backend/data.csv`
-- Enrich Lead: (uses default struct, or specify custom struct as JSON object)
+- Read CSV: `file_path` = `data.csv`
+- Enrich Lead: `{"age": "The individual's age"}`
 - Save CSV: `file_path` = `output.csv`
 
 #### Filtered Workflow
@@ -146,7 +102,7 @@ Read CSV → Filter → Enrich Lead → Filter → Save CSV
 ```
 
 **Configuration:**
-- Read CSV: `file_path` = `backend/data.csv`
+- Read CSV: `file_path` = `data.csv`
 - Filter 1: `condition` = `df['company'].str.contains('Ariglad Inc')`
 - Enrich Lead: `struct` = `{"educational_background": "Educational background including undergrad university", "undergrad_university": "Undergraduate university name"}`
 - Filter 2: `condition` = `df['enriched_undergrad_university'].notna() & df['enriched_undergrad_university'].str.contains('America|US|United States', case=False, na=False)`
@@ -187,6 +143,7 @@ docker-compose -f monitoring/docker-compose.monitoring.yml up -d
 - Celery task execution times and failures
 - Frontend page load times and user interactions
 - Resource utilization (CPU, memory)
+
 </del>
 
 ## API Endpoints
@@ -202,49 +159,157 @@ docker-compose -f monitoring/docker-compose.monitoring.yml up -d
 ## Tech Stack
 
 ### Backend
-- **FastAPI** (v0.104.1) - Modern async Python web framework
-- **Python 3.x** - Core language
-- **PostgreSQL** (v15) - Primary database with SQLAlchemy ORM
-- **Redis** (v7) - Caching and message broker
-- **Celery** (v5.3.4) - Distributed task queue for background jobs
-- **Flower** (v2.0.1) - Celery monitoring and management
-- **Pandas** (v2.1.3) - Data processing and CSV operations
-- **aiohttp** (v3.9.1) - Async HTTP client for parallel API calls
-- **Pydantic** (v2.5.0) - Data validation and settings management
-- **Alembic** (v1.13.1) - Database migrations
-- **pytest** (v8.3.4) - Testing framework
-- **OpenTelemetry** - Observability and monitoring instrumentation
+- **FastAPI** for backend services in Python
+- **Celery** for distributed task queue
+- **Pydantic** for data validation, hygiene and typing
+- **Redis** for message broker
+- **Postgres** for database
+- **Pandas** for CSV processing
+- **SQLAlchemy** for ORM so Python can talk to Postgres easily
+- **Data schemas** for easier filtering
 
 ### Frontend
-- **Next.js** (v16.0.7) - React framework with App Router
-- **React** (v19.2.0) - UI library
-- **TypeScript** (v5) - Type safety
-- **Tailwind CSS** (v4) - Utility-first CSS framework
-- **React Flow** (v11.11.4) - Drag-and-drop workflow builder
-- **Radix UI** - Component primitives
-- **Lucide React** - Icon library
-- **React Hook Form** (v7.68.0) - Form management
-- **Zod** (v4.1.13) - Schema validation
-- **Axios** (v1.13.2) - HTTP client
-- **Jest** - Testing framework
-- **OpenTelemetry** - Frontend observability and tracing
+- **Next 16**
+- **TypeScript**
+- **React** and React Flow for efficient state management
+- **Tailwind CSS**
 
-### Infrastructure & DevOps
-- **Docker & Docker Compose** - Containerization and orchestration
-- **PostgreSQL** - Persistent data storage
-- **Redis** - Caching and job queue
-- **OpenTelemetry** - End-to-end observability stack
-- **Grafana** - Monitoring dashboards (via monitoring stack)
-- **Loki** - Log aggregation (via monitoring stack)
+### Infrastructure
+- **Docker** to mimic production
+- **Flower** for monitoring Celery workers
 
-### External APIs
-- **Sixtyfour API** - Lead enrichment and email finding services
+### Testing
+- **Backend** with pytest
+- **Frontend** with Jest
 
-### Performance Optimizations
+## Performance
 
-- **Parallel API Calls**: All Sixtyfour API requests are made in parallel using `asyncio.gather()`
-- **Async Job Execution**: Jobs run in background without blocking the API
-- **Progress Tracking**: Real-time progress updates via polling
+- **Non-blocking API calls** in `asyncio.gather()` for concurrent SixtyFour API requests
+- **Horizontally scalable** by increasing number of Celery workers
+- **Retry logic** for failed API calls
+- **Timeout management** (15min timeout)
+- **Celery decouples** the job from the backend via the Redis queue. Uses prefork concurrency model (different cores to optimize CPU-bound operations)
+- **Database safety** - sanitized using Pydantic validation
+- **CSV requirement** - Users can't run a job without loading a CSV first
+- **Frontend and backend error raising** for edge cases and incompatible block orders
+- **Cycle detection** to prevent waste of resources in the frontend
+- **React for optimal state management**
+- **Rate limiting** for backend calls
+
+## Security
+
+- **Server-to-server communication** - FastAPI backend and Next app frontend means backend calls are server-to-server, so the app can run without CORS config since it's not browser-to-server
+- **Pydantic models validate data requests** - Ensures data hygiene and type safety
+- **Environment variables** - Sensitive config stored in `.env` files
+- **Non-root Docker user** - `celeryuser` in backend Dockerfile to take sudo privileges away
+- **Safe filter evaluation** - Filter conditions evaluated in predetermined safety environment
+
+## Tradeoffs
+
+- **DataFrames loaded in memory** - Can cause problems at scale, but quick and easy for small scale
+- **Boolean filtering only** - Hard to run reshaping commands like getting the first five rows
+- **Polling vs streaming** - We poll backend instead of streaming. Slower but easier to implement. Polling is not scalable since it's demanding on API and energy consumption. Websockets would be more efficient and faster but more complicated
+- **Simple workflow requirement** - Makes it easier to monitor jobs
+  - Exactly one Read CSV block (must be starting block with no incoming edges)
+  - Exactly one Save CSV block (must be ending block with no outgoing edges)
+  - No tree structure
+  - Single connected workflow graph - uses BFS to detect disconnected components
+  - All required parameters provided
+  - At least one block exists
+
+**If I had more time or started over:** I'd get rid of the job monitor tab and just show intermediate steps in the actual blocks after they're done. When a job starts, each block gets a loading outline that turns green when done or red if fails, and you see intermediate steps by clicking on the block. This allows jobs to become as complex as the user wants.
+
+## How to Scale
+
+- **Stream data in chunks/batches** and better cache management for large DataFrames
+- **Kubernetes** to scale containers
+- **Distributed systems** with failsafes and more Celery workers
+- **Batch API calls** with multiple keys (1,000 calls per minute per key)
+- **Vectorized filtering** for better performance
+- **Use Parquet instead of CSV** if holding data on servers
+- **HTTPS instead of HTTP** with reverse proxy (e.g., Nginx/Traefik)
+  - Reverse proxy sits in front of backend services and handles all incoming requests before they reach the app. Turns HTTPS to HTTP. Fixes CORS by handling browser-to-server communication properly.
+
+## Notes on SixtyFour API
+
+- **Inconsistent behavior** - With the same workflow, sometimes it will find someone's email other times not
+  - Example: Elon Musk with company Tesla/SpaceX/X find email might return error probably because Tesla/SpaceX/X
+- **Unexpected data formats** - When asking for industry in enrich lead, it might return it as a sentence, word, or abbreviation, leaving it to the user to specify when calling the API and filtering their DataFrame
+- **Performance varies with data availability** - The more info there is on someone online, the longer it takes the API to return enrichment data for leads
+
+## Implementation Details
+
+### How to implement the enrich_company endpoint
+
+- Similar to the enrich_lead endpoint: async, retry, error handling, lead building
+- Add extra configs to the frontend so users can configure company enrichment
+- Add the block to main.py
+- Handle the params in the block backend
+- Require non-empty DataFrame
+
+### How to prevent incompatible blocks from being chained together
+
+- **Frontend prevention**: Deterministically saying node A can't be connected or come before/after node B
+  - Categorize blocks and say category M can't connect to B in a specific order
+  - Must have a load CSV and it must come first
+  - Most blocks are compatible - you can enrich lead then company, which makes sense
+- **Backend**: If block A outputs or does not output anything, then block B checks if Block A's output is a compatible input
+
+### How to scale the backend to process thousands of rows in a CSV
+
+- Stream the rows in batches and cache them
+- More Celery workers
+- Distributed system
+- For security: Use HTTPS with reverse proxy
+- Kubernetes for autoscaling workers (K8 Horizontal Pod Autoscaler)
+- Consider fault tolerance for long jobs that might fail on network timeout or shutdowns - know where it fails to go back to it
+- Vectorized processing for the DataFrame rather than row by row
+
+### React State Management
+
+The frontend handles different data states effectively using React hooks:
+
+- **React Flow** for workflow visualization
+  - `nodes` and `edges` state for the workflow graph
+  - Example validation: ensuring Read CSV is first block
+- **State tracking**:
+  - Selected nodes for configuration
+  - Changes of nodes and edges
+  - If workflow is executing
+  - Workflow name
+  - Available blocks to configure (those dragged out)
+  - Selected job, list of jobs, if it's loading, time elapsed
+  - Which params to show for selected config panel
+- **React Hooks**:
+  - `useState` for hooking into values, setting them, and their callback functions
+  - `useEffect` for changing state of something given a change of a value
+  - `useCallback` - memoized function for performance optimization rather than reloading components
+  - `useRef` to change mutable value without re-rendering
+
+### Making SixtyFour API Calls Faster
+
+Since each SixtyFour API call takes a long time, we make it run faster by:
+
+- Creating a coroutine for each lead (row) then asynchronously sending all to the API
+- Using `asyncio.gather()` for parallel execution
+
+### Backend Parallelization and Efficiency
+
+The backend incorporates:
+
+- **Parallelization** using Celery workers
+- **Async job handling** in Next API calls between frontend and backend and in block functions for SixtyFour API calls
+- **Efficient execution management** by queued jobs using Redis
+
+
+### Workflow Execution Architecture
+
+Workflow execution is decoupled from the API using Celery workers. This means:
+
+- Jobs run independently without blocking the main API
+- Background processing with real-time progress tracking
+- Scalable by adding more Celery workers
+- Fault tolerance through Redis message broker
 
 ## Testing
 
@@ -277,3 +342,32 @@ Use the provided `data.csv` file in the backend directory for testing workflows.
 - Rate limiting for API calls
 - User authentication and multi-tenancy
 
+- **Next.js** (v16.0.7) - React framework with App Router
+- **React** (v19.2.0) - UI library
+- **TypeScript** (v5) - Type safety
+- **Tailwind CSS** (v4) - Utility-first CSS framework
+- **React Flow** (v11.11.4) - Drag-and-drop workflow builder
+- **Radix UI** - Component primitives
+- **Lucide React** - Icon library
+- **React Hook Form** (v7.68.0) - Form management
+- **Zod** (v4.1.13) - Schema validation
+- **Axios** (v1.13.2) - HTTP client
+- **Jest** - Testing framework
+- **OpenTelemetry** - Frontend observability and tracing
+
+### Infrastructure & DevOps
+- **Docker & Docker Compose** - Containerization and orchestration
+- **PostgreSQL** - Persistent data storage
+- **Redis** - Caching and job queue
+- **OpenTelemetry** - End-to-end observability stack
+- **Grafana** - Monitoring dashboards (via monitoring stack)
+- **Loki** - Log aggregation (via monitoring stack)
+
+### External APIs
+- **Sixtyfour API** - Lead enrichment and email finding services
+
+### Performance Optimizations
+
+- **Parallel API Calls**: All Sixtyfour API requests are made in parallel using `asyncio.gather()`
+- **Async Job Execution**: Jobs run in background without blocking the API
+- **Progress Tracking**: Real-time progress updates via polling
