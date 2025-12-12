@@ -19,22 +19,49 @@ A simplified replica of Sixtyfour's Workflow Engine with both frontend and backe
 
 ```
 sixtyfour/
-├── backend/           # FastAPI backend
+├── backend/                    # FastAPI backend
 │   ├── app/
-│   │   ├── main.py           # FastAPI application
-│   │   ├── blocks.py         # Block implementations
-│   │   └── workflow_engine.py # Workflow execution engine
-│   ├── sample_data.csv       # Sample CSV for testing
-│   └── requirements.txt      # Python dependencies
-└── frontend/          # React + TypeScript frontend
-    ├── src/
-    │   ├── components/       # React components
-    │   ├── api/              # API client
-    │   └── App.tsx           # Main app component
-    └── package.json          # Node dependencies
+│   │   ├── main.py            # FastAPI application
+│   │   ├── blocks.py          # Block implementations
+│   │   ├── workflow_engine.py # Workflow execution engine
+│   │   ├── celery_app.py      # Celery configuration
+│   │   ├── database.py        # Database setup
+│   │   └── celery_tasks.py    # Background task definitions
+│   ├── tests/                 # Backend tests
+│   ├── requirements.txt       # Python dependencies
+│   └── Dockerfile            # Backend Docker configuration
+├── workflow-engine/           # Next.js frontend
+│   ├── src/
+│   │   ├── app/              # Next.js app router pages
+│   │   ├── components/       # React components
+│   │   └── __tests__/        # Frontend tests
+│   ├── public/               # Static assets
+│   ├── package.json          # Node dependencies
+│   └── Dockerfile           # Frontend Docker configuration
+├── monitoring/               # Monitoring stack (NOT ACTUALLY IMPLEMENTED!)
+│   ├── grafana-dashboards/   # Grafana dashboard configurations
+│   ├── grafana-provisioning/ # Grafana provisioning
+│   ├── docker-compose.monitoring.yml
+│   └── loki.yaml
+├── data/                     # Data storage
+│   └── test_data/           # Test data files
+├── docker-compose.yml        # Main Docker Compose configuration
+├── package.json             # Root package.json (testing deps)
+└── README.md               # This file
 ```
 
 ## Setup Instructions
+
+### Docker Setup
+1. Open a terminal and navigate to the root directory of the project.
+2. Run:
+ ```bash
+ docker compose up --build
+ ```
+3. Once done, run:
+```bash
+docker compose down
+```
 
 ### Backend Setup
 
@@ -45,13 +72,13 @@ cd backend
 
 2. Create a virtual environment (recommended):
 ```bash
-python3 -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+conda create 64 python=3.11
+conda activate 64
 ```
 
 3. Install dependencies:
 ```bash
-pip install -r requirements.txt
+conda install -r requirements.txt
 ```
 
 4. Create a `.env` file in the `backend` directory:
@@ -132,6 +159,36 @@ Read CSV → Filter → Enrich Lead → Filter → Save CSV
 3. Click on a job to see detailed progress
 4. Download result CSV files when jobs complete
 
+<del>
+
+## Monitoring & Observability
+
+The application includes comprehensive monitoring and observability capabilities:
+
+### OpenTelemetry Integration
+- **Backend**: Full instrumentation for FastAPI, SQLAlchemy, Celery, and async operations
+- **Frontend**: Browser tracing and performance monitoring
+- **End-to-End Tracing**: Request propagation across frontend and backend services
+
+### Monitoring Stack
+- **Grafana**: Visualization dashboards for metrics and logs
+- **Loki**: Centralized log aggregation
+- **Flower**: Celery task monitoring and management (available at http://localhost:5555)
+
+### Starting the Monitoring Stack
+```bash
+# Start monitoring services
+docker-compose -f monitoring/docker-compose.monitoring.yml up -d
+```
+
+### Key Metrics Tracked
+- API request latency and error rates
+- Database query performance
+- Celery task execution times and failures
+- Frontend page load times and user interactions
+- Resource utilization (CPU, memory)
+</del>
+
 ## API Endpoints
 
 ### Backend API
@@ -142,22 +199,46 @@ Read CSV → Filter → Enrich Lead → Filter → Save CSV
 - `GET /api/jobs` - List all jobs
 - `GET /api/jobs/{job_id}/result` - Download result CSV
 
-## Technical Details
+## Tech Stack
 
-### Backend Architecture
+### Backend
+- **FastAPI** (v0.104.1) - Modern async Python web framework
+- **Python 3.x** - Core language
+- **PostgreSQL** (v15) - Primary database with SQLAlchemy ORM
+- **Redis** (v7) - Caching and message broker
+- **Celery** (v5.3.4) - Distributed task queue for background jobs
+- **Flower** (v2.0.1) - Celery monitoring and management
+- **Pandas** (v2.1.3) - Data processing and CSV operations
+- **aiohttp** (v3.9.1) - Async HTTP client for parallel API calls
+- **Pydantic** (v2.5.0) - Data validation and settings management
+- **Alembic** (v1.13.1) - Database migrations
+- **pytest** (v8.3.4) - Testing framework
+- **OpenTelemetry** - Observability and monitoring instrumentation
 
-- **FastAPI**: Modern async Python web framework
-- **Pandas**: DataFrame operations for CSV processing
-- **aiohttp**: Async HTTP client for parallel API calls
-- **Async Execution**: Background task execution with progress tracking
+### Frontend
+- **Next.js** (v16.0.7) - React framework with App Router
+- **React** (v19.2.0) - UI library
+- **TypeScript** (v5) - Type safety
+- **Tailwind CSS** (v4) - Utility-first CSS framework
+- **React Flow** (v11.11.4) - Drag-and-drop workflow builder
+- **Radix UI** - Component primitives
+- **Lucide React** - Icon library
+- **React Hook Form** (v7.68.0) - Form management
+- **Zod** (v4.1.13) - Schema validation
+- **Axios** (v1.13.2) - HTTP client
+- **Jest** - Testing framework
+- **OpenTelemetry** - Frontend observability and tracing
 
-### Frontend Architecture
+### Infrastructure & DevOps
+- **Docker & Docker Compose** - Containerization and orchestration
+- **PostgreSQL** - Persistent data storage
+- **Redis** - Caching and job queue
+- **OpenTelemetry** - End-to-end observability stack
+- **Grafana** - Monitoring dashboards (via monitoring stack)
+- **Loki** - Log aggregation (via monitoring stack)
 
-- **React 18**: UI framework
-- **TypeScript**: Type safety
-- **React Flow**: Drag-and-drop workflow builder
-- **Tailwind CSS**: Styling
-- **Vite**: Build tool and dev server
+### External APIs
+- **Sixtyfour API** - Lead enrichment and email finding services
 
 ### Performance Optimizations
 
